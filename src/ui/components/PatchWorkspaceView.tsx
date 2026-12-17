@@ -14,11 +14,13 @@ import {
 } from 'lucide-react';
 import type {
   AnalyzedPatch,
+  JackSpec,
   ModuleSpec,
   PatchConnection,
   PatchControlState,
   PatchDocument,
   RackConfig,
+  RackInstance,
 } from '../../core/types';
 import { DESIGN_PRESETS, type DesignPresetId } from '../../core/designer';
 import type { AdaptationAction } from '../../core/adapter';
@@ -48,6 +50,171 @@ const EMPTY_DOC = (rack: RackConfig): PatchDocument => {
     controlStates: [],
   };
 };
+
+interface CableEditorProps {
+  activeInstances: RackInstance[];
+  rack: RackConfig;
+  connections: PatchConnection[];
+  orderedConnections?: PatchConnection[];
+  fromInstance: string;
+  fromJack: string;
+  fromJacks: JackSpec[];
+  toInstance: string;
+  toJack: string;
+  toJacks: JackSpec[];
+  connNote: string;
+  onFromInstanceChange: (instanceId: string) => void;
+  onFromJackChange: (jackId: string) => void;
+  onToInstanceChange: (instanceId: string) => void;
+  onToJackChange: (jackId: string) => void;
+  onConnNoteChange: (note: string) => void;
+  onAddConnection: () => void;
+  onRemoveConnection: (connectionId: string) => void;
+}
+
+const CableEditor: React.FC<CableEditorProps> = ({
+  activeInstances,
+  rack,
+  connections,
+  orderedConnections,
+  fromInstance,
+  fromJack,
+  fromJacks,
+  toInstance,
+  toJack,
+  toJacks,
+  connNote,
+  onFromInstanceChange,
+  onFromJackChange,
+  onToInstanceChange,
+  onToJackChange,
+  onConnNoteChange,
+  onAddConnection,
+  onRemoveConnection,
+}) => (
+  <>
+    <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-3">
+      <div>
+        <h3 className="text-sm font-semibold text-slate-100">
+          Agregar cable (en cualquier orden)
+        </h3>
+        <p className="text-xs text-slate-400">
+          No necesitas seguir el orden de la señal ni saber de voltajes; el sistema ordenará e interpretará las conexiones por ti.
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+        <div className="space-y-2 bg-slate-950/70 p-3 rounded-lg border border-slate-800">
+          <span className="font-semibold text-amber-300 block">Desde (Origen)</span>
+          <select
+            value={fromInstance}
+            onChange={(e) => onFromInstanceChange(e.target.value)}
+            className="w-full rounded bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-slate-100"
+          >
+            {activeInstances.map((i) => (
+              <option key={i.instanceId} value={i.instanceId}>
+                {i.alias}
+              </option>
+            ))}
+          </select>
+          <select
+            value={fromJack || fromJacks[0]?.id || ''}
+            onChange={(e) => onFromJackChange(e.target.value)}
+            className="w-full rounded bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-slate-100"
+          >
+            {fromJacks.map((j) => (
+              <option key={j.id} value={j.id}>
+                {j.label} ({j.direction === 'output' ? 'Salida' : j.direction === 'input' ? 'Entrada' : 'Pasivo'})
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="space-y-2 bg-slate-950/70 p-3 rounded-lg border border-slate-800">
+          <span className="font-semibold text-emerald-300 block">Hacia (Destino)</span>
+          <select
+            value={toInstance}
+            onChange={(e) => onToInstanceChange(e.target.value)}
+            className="w-full rounded bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-slate-100"
+          >
+            {activeInstances.map((i) => (
+              <option key={i.instanceId} value={i.instanceId}>
+                {i.alias}
+              </option>
+            ))}
+          </select>
+          <select
+            value={toJack || toJacks[0]?.id || ''}
+            onChange={(e) => onToJackChange(e.target.value)}
+            className="w-full rounded bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-slate-100"
+          >
+            {toJacks.map((j) => (
+              <option key={j.id} value={j.id}>
+                {j.label} ({j.direction === 'input' ? 'Entrada' : j.direction === 'output' ? 'Salida' : 'Pasivo'})
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      <div className="flex gap-2">
+        <input
+          value={connNote}
+          onChange={(e) => onConnNoteChange(e.target.value)}
+          placeholder="Nota opcional del cable (ej. para que vibre la voz 1)..."
+          className="flex-1 rounded-lg bg-slate-950 border border-slate-700 px-3 py-1.5 text-xs text-slate-100"
+        />
+        <button
+          onClick={onAddConnection}
+          className="inline-flex items-center gap-1 rounded-lg bg-sky-600 hover:bg-sky-500 px-4 py-1.5 text-xs font-medium text-white cursor-pointer"
+        >
+          <Plus className="w-4 h-4" /> Conectar cable
+        </button>
+      </div>
+    </div>
+
+    {/* Connection list */}
+    <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-2">
+      <h3 className="text-sm font-semibold text-slate-200">
+        Cables registrados ({connections.length})
+      </h3>
+      {connections.length === 0 ? (
+        <p className="text-xs text-slate-500">
+          Aún no hay cables. Agrega conexiones arriba o diseña un patch base en la pestaña 4.
+        </p>
+      ) : (
+        <div className="space-y-1.5 max-h-[380px] overflow-y-auto pr-1">
+          {(orderedConnections ?? connections).map((c: any, idx) => {
+            const fromInst = rack.instances.find((i) => i.instanceId === c.from.instanceId);
+            const toInst = rack.instances.find((i) => i.instanceId === c.to.instanceId);
+            return (
+              <div
+                key={c.id}
+                className="flex items-center justify-between gap-2 rounded-lg bg-slate-950/70 border border-slate-800 px-3 py-2 text-xs"
+              >
+                <div className="space-y-0.5">
+                  <div className="text-slate-100 font-medium">
+                    <span className="text-sky-400 mr-1.5">#{c.stepNumber ?? idx + 1}</span>
+                    {fromInst?.alias ?? c.from.instanceId} ({c.from.jackId}) →{' '}
+                    {toInst?.alias ?? c.to.instanceId} ({c.to.jackId})
+                  </div>
+                  {c.explanation && <div className="text-[11px] text-slate-400">{c.explanation}</div>}
+                </div>
+                <button
+                  onClick={() => onRemoveConnection(c.id)}
+                  className="text-slate-500 hover:text-rose-400 p-1 cursor-pointer"
+                  title="Quitar cable"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  </>
+);
 
 export const PatchWorkspaceView: React.FC<PatchWorkspaceViewProps> = ({
   rack,
@@ -301,132 +468,32 @@ export const PatchWorkspaceView: React.FC<PatchWorkspaceViewProps> = ({
       {activeTab === 'connections' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           <div className="lg:col-span-7 space-y-4">
-            <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-3">
-              <div>
-                <h3 className="text-sm font-semibold text-slate-100">
-                  Agregar cable (en cualquier orden)
-                </h3>
-                <p className="text-xs text-slate-400">
-                  No necesitas seguir el orden de la señal ni saber de voltajes; el sistema ordenará e interpretará las conexiones por ti.
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                <div className="space-y-2 bg-slate-950/70 p-3 rounded-lg border border-slate-800">
-                  <span className="font-semibold text-amber-300 block">Desde (Origen)</span>
-                  <select
-                    value={fromInstance}
-                    onChange={(e) => {
-                      setFromInstance(e.target.value);
-                      setFromJack('');
-                    }}
-                    className="w-full rounded bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-slate-100"
-                  >
-                    {activeInstances.map((i) => (
-                      <option key={i.instanceId} value={i.instanceId}>
-                        {i.alias}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    value={fromJack || fromJacks[0]?.id || ''}
-                    onChange={(e) => setFromJack(e.target.value)}
-                    className="w-full rounded bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-slate-100"
-                  >
-                    {fromJacks.map((j) => (
-                      <option key={j.id} value={j.id}>
-                        {j.label} ({j.direction === 'output' ? 'Salida' : j.direction === 'input' ? 'Entrada' : 'Pasivo'})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="space-y-2 bg-slate-950/70 p-3 rounded-lg border border-slate-800">
-                  <span className="font-semibold text-emerald-300 block">Hacia (Destino)</span>
-                  <select
-                    value={toInstance}
-                    onChange={(e) => {
-                      setToInstance(e.target.value);
-                      setToJack('');
-                    }}
-                    className="w-full rounded bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-slate-100"
-                  >
-                    {activeInstances.map((i) => (
-                      <option key={i.instanceId} value={i.instanceId}>
-                        {i.alias}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    value={toJack || toJacks[0]?.id || ''}
-                    onChange={(e) => setToJack(e.target.value)}
-                    className="w-full rounded bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-slate-100"
-                  >
-                    {toJacks.map((j) => (
-                      <option key={j.id} value={j.id}>
-                        {j.label} ({j.direction === 'input' ? 'Entrada' : j.direction === 'output' ? 'Salida' : 'Pasivo'})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="flex gap-2">
-                <input
-                  value={connNote}
-                  onChange={(e) => setConnNote(e.target.value)}
-                  placeholder="Nota opcional del cable (ej. para que vibre la voz 1)..."
-                  className="flex-1 rounded-lg bg-slate-950 border border-slate-700 px-3 py-1.5 text-xs text-slate-100"
-                />
-                <button
-                  onClick={addConnection}
-                  className="inline-flex items-center gap-1 rounded-lg bg-sky-600 hover:bg-sky-500 px-4 py-1.5 text-xs font-medium text-white cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" /> Conectar cable
-                </button>
-              </div>
-            </div>
-
-            {/* Connection list */}
-            <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-2">
-              <h3 className="text-sm font-semibold text-slate-200">
-                Cables registrados ({doc.connections.length})
-              </h3>
-              {doc.connections.length === 0 ? (
-                <p className="text-xs text-slate-500">
-                  Aún no hay cables. Agrega conexiones arriba o diseña un patch base en la pestaña 4.
-                </p>
-              ) : (
-                <div className="space-y-1.5 max-h-[380px] overflow-y-auto pr-1">
-                  {(analyzed?.verification.orderedConnections ?? doc.connections).map((c: any, idx) => {
-                    const fromInst = rack.instances.find((i) => i.instanceId === c.from.instanceId);
-                    const toInst = rack.instances.find((i) => i.instanceId === c.to.instanceId);
-                    return (
-                      <div
-                        key={c.id}
-                        className="flex items-center justify-between gap-2 rounded-lg bg-slate-950/70 border border-slate-800 px-3 py-2 text-xs"
-                      >
-                        <div className="space-y-0.5">
-                          <div className="text-slate-100 font-medium">
-                            <span className="text-sky-400 mr-1.5">#{c.stepNumber ?? idx + 1}</span>
-                            {fromInst?.alias ?? c.from.instanceId} ({c.from.jackId}) →{' '}
-                            {toInst?.alias ?? c.to.instanceId} ({c.to.jackId})
-                          </div>
-                          {c.explanation && <div className="text-[11px] text-slate-400">{c.explanation}</div>}
-                        </div>
-                        <button
-                          onClick={() => removeConnection(c.id)}
-                          className="text-slate-500 hover:text-rose-400 p-1 cursor-pointer"
-                          title="Quitar cable"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+            <CableEditor
+              activeInstances={activeInstances}
+              rack={rack}
+              connections={doc.connections}
+              orderedConnections={analyzed?.verification.orderedConnections}
+              fromInstance={fromInstance}
+              fromJack={fromJack}
+              fromJacks={fromJacks}
+              toInstance={toInstance}
+              toJack={toJack}
+              toJacks={toJacks}
+              connNote={connNote}
+              onFromInstanceChange={(instanceId) => {
+                setFromInstance(instanceId);
+                setFromJack('');
+              }}
+              onFromJackChange={setFromJack}
+              onToInstanceChange={(instanceId) => {
+                setToInstance(instanceId);
+                setToJack('');
+              }}
+              onToJackChange={setToJack}
+              onConnNoteChange={setConnNote}
+              onAddConnection={addConnection}
+              onRemoveConnection={removeConnection}
+            />
           </div>
 
           {/* Control positions */}
