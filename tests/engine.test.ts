@@ -87,6 +87,21 @@ describe('Eurorack Core Engine (TDD)', () => {
     expect(analyzed.explanation.pitchAndGateFlow.length).toBe(1);
   });
 
+  it('interprets an input-first cable like its output-first equivalent without rewriting the record', () => {
+    const patch = new OfflinePatchDesigner().design({
+      presetId: 'expressive-touch', rack, modules: modulesMap, activeInstanceIds: ['mother-32-1', 'xoh-1'],
+    });
+    const from = { instanceId: 'mother-32-1', jackId: 'vca-out' };
+    const to = { instanceId: 'xoh-1', jackId: 'cha-l' };
+    const cable = { id: 'voice', from, to, note: 'Left channel' };
+    const reversed = { ...cable, from: to, to: from };
+    const expected = analyzePatch({ ...patch, connections: [cable] }, rack, modulesMap);
+    const actual = analyzePatch({ ...patch, connections: [reversed] }, rack, modulesMap);
+    expect(actual.verification.orderedConnections).toEqual(expected.verification.orderedConnections);
+    expect(actual.explanation).toEqual(expected.explanation);
+    expect(actual.connections[0]).toMatchObject({ from: to, to: from });
+  });
+
   it('designs an offline patch from an objective and respects active modules', () => {
     const designer = new OfflinePatchDesigner();
     const designed = designer.design({

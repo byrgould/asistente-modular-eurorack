@@ -109,9 +109,13 @@ export function analyzePatch(
   const advisories: AdvisoryMessage[] = [];
   const passiveMultipleSources = new Map<string, number>();
 
-  const enriched = patch.connections.map((conn, idx) => {
-    const from = resolveEndpoint(conn.from.instanceId, conn.from.jackId, rackMap, modules);
-    const to = resolveEndpoint(conn.to.instanceId, conn.to.jackId, rackMap, modules);
+  const enriched = patch.connections.map((record, idx) => {
+    const first = resolveEndpoint(record.from.instanceId, record.from.jackId, rackMap, modules);
+    const second = resolveEndpoint(record.to.instanceId, record.to.jackId, rackMap, modules);
+    const reversed = first.jack?.direction === 'input' && second.jack?.direction === 'output';
+    const from = reversed ? second : first;
+    const to = reversed ? first : second;
+    const conn = reversed ? { ...record, from: record.to, to: record.from } : record;
     const inferredSignalType = inferSignalType(conn, from, to);
     const stage = SIGNAL_TO_STAGE[inferredSignalType];
 
