@@ -4,12 +4,13 @@ Aplicación local para consultar módulos, diseñar y verificar patches (sin imp
 
 ## Cómo abrir la aplicación
 
-1. Abre la terminal en `/Users/byron/Documents/eurorack`.
-2. Ejecuta:
+1. Con Node.js y npm instalados, abre una terminal en la carpeta del proyecto que contiene `package.json`.
+2. La primera vez, instala las dependencias con `npm ci`.
+3. Inicia la aplicación:
    ```bash
    npm run dev
    ```
-3. Abre en tu navegador: `http://localhost:5173`.
+4. Abre `http://localhost:5173` en el navegador. Si la terminal indica otro puerto, usa la dirección que aparece allí.
 
 ## Estructura de tus datos
 
