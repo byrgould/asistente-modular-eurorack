@@ -14,11 +14,13 @@ import {
 } from 'lucide-react';
 import type {
   AnalyzedPatch,
+  ControlSpec,
   ModuleSpec,
   PatchConnection,
   PatchControlState,
   PatchDocument,
   RackConfig,
+  RackInstance,
 } from '../../core/types';
 import { DESIGN_PRESETS, type DesignPresetId } from '../../core/designer';
 import type { AdaptationAction } from '../../core/adapter';
@@ -48,6 +50,108 @@ const EMPTY_DOC = (rack: RackConfig): PatchDocument => {
     controlStates: [],
   };
 };
+
+interface ControlEditorProps {
+  activeInstances: RackInstance[];
+  rack: RackConfig;
+  controlStates: PatchControlState[];
+  ctrlInstance: string;
+  ctrlId: string;
+  ctrlList: ControlSpec[];
+  ctrlValue: string;
+  onCtrlInstanceChange: (instanceId: string) => void;
+  onCtrlIdChange: (controlId: string) => void;
+  onCtrlValueChange: (value: string) => void;
+  onAddControlState: () => void;
+  onRemoveControlState: (index: number) => void;
+}
+
+const ControlEditor: React.FC<ControlEditorProps> = ({
+  activeInstances,
+  rack,
+  controlStates,
+  ctrlInstance,
+  ctrlId,
+  ctrlList,
+  ctrlValue,
+  onCtrlInstanceChange,
+  onCtrlIdChange,
+  onCtrlValueChange,
+  onAddControlState,
+  onRemoveControlState,
+}) => (
+  <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-3">
+    <div className="flex items-center gap-2">
+      <Sliders className="w-4 h-4 text-amber-400" />
+      <h3 className="text-sm font-semibold text-slate-100">Estado de perillas y switches</h3>
+    </div>
+
+    <div className="space-y-2 text-xs">
+      <select
+        value={ctrlInstance}
+        onChange={(e) => onCtrlInstanceChange(e.target.value)}
+        className="w-full rounded bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-slate-100"
+      >
+        {activeInstances.map((i) => (
+          <option key={i.instanceId} value={i.instanceId}>
+            {i.alias}
+          </option>
+        ))}
+      </select>
+
+      <select
+        value={ctrlId || ctrlList[0]?.id || ''}
+        onChange={(e) => onCtrlIdChange(e.target.value)}
+        className="w-full rounded bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-slate-100"
+      >
+        {ctrlList.map((k) => (
+          <option key={k.id} value={k.id}>
+            {k.label}
+          </option>
+        ))}
+      </select>
+
+      <div className="flex gap-2">
+        <input
+          value={ctrlValue}
+          onChange={(e) => onCtrlValueChange(e.target.value)}
+          placeholder="Posición (ej. 12:00, Full CW, EG, Cycle Unique)"
+          className="flex-1 rounded bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-slate-100"
+        />
+        <button
+          onClick={onAddControlState}
+          className="rounded-lg bg-amber-600 hover:bg-amber-500 px-3 py-1.5 text-xs font-medium text-white cursor-pointer"
+        >
+          Fijar
+        </button>
+      </div>
+    </div>
+
+    <div className="space-y-1.5 max-h-[300px] overflow-y-auto pt-2">
+      {controlStates.map((cs, i) => {
+        const inst = rack.instances.find((x) => x.instanceId === cs.instanceId);
+        return (
+          <div
+            key={i}
+            className="flex items-center justify-between text-xs bg-slate-950/70 border border-slate-800 rounded px-2.5 py-1.5"
+          >
+            <span>
+              <span className="text-slate-300">{inst?.alias ?? cs.instanceId}</span> ·{' '}
+              <span className="text-slate-400">{cs.controlId}:</span>{' '}
+              <span className="text-amber-300 font-medium">{cs.value}</span>
+            </span>
+            <button
+              onClick={() => onRemoveControlState(i)}
+              className="text-slate-500 hover:text-rose-400 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        );
+      })}
+    </div>
+  </div>
+);
 
 export const PatchWorkspaceView: React.FC<PatchWorkspaceViewProps> = ({
   rack,
@@ -126,6 +230,13 @@ export const PatchWorkspaceView: React.FC<PatchWorkspaceViewProps> = ({
     await runAnalysis({
       ...doc,
       connections: doc.connections.filter((c) => c.id !== connId),
+    });
+  };
+
+  const removeControlState = async (index: number) => {
+    await runAnalysis({
+      ...doc,
+      controlStates: doc.controlStates.filter((_, idx) => idx !== index),
     });
   };
 
@@ -431,85 +542,23 @@ export const PatchWorkspaceView: React.FC<PatchWorkspaceViewProps> = ({
 
           {/* Control positions */}
           <div className="lg:col-span-5 space-y-4">
-            <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-3">
-              <div className="flex items-center gap-2">
-                <Sliders className="w-4 h-4 text-amber-400" />
-                <h3 className="text-sm font-semibold text-slate-100">Estado de perillas y switches</h3>
-              </div>
-
-              <div className="space-y-2 text-xs">
-                <select
-                  value={ctrlInstance}
-                  onChange={(e) => {
-                    setCtrlInstance(e.target.value);
-                    setCtrlId('');
-                  }}
-                  className="w-full rounded bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-slate-100"
-                >
-                  {activeInstances.map((i) => (
-                    <option key={i.instanceId} value={i.instanceId}>
-                      {i.alias}
-                    </option>
-                  ))}
-                </select>
-
-                <select
-                  value={ctrlId || ctrlList[0]?.id || ''}
-                  onChange={(e) => setCtrlId(e.target.value)}
-                  className="w-full rounded bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-slate-100"
-                >
-                  {ctrlList.map((k) => (
-                    <option key={k.id} value={k.id}>
-                      {k.label}
-                    </option>
-                  ))}
-                </select>
-
-                <div className="flex gap-2">
-                  <input
-                    value={ctrlValue}
-                    onChange={(e) => setCtrlValue(e.target.value)}
-                    placeholder="Posición (ej. 12:00, Full CW, EG, Cycle Unique)"
-                    className="flex-1 rounded bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-slate-100"
-                  />
-                  <button
-                    onClick={addControlState}
-                    className="rounded-lg bg-amber-600 hover:bg-amber-500 px-3 py-1.5 text-xs font-medium text-white cursor-pointer"
-                  >
-                    Fijar
-                  </button>
-                </div>
-              </div>
-
-              <div className="space-y-1.5 max-h-[300px] overflow-y-auto pt-2">
-                {doc.controlStates.map((cs, i) => {
-                  const inst = rack.instances.find((x) => x.instanceId === cs.instanceId);
-                  return (
-                    <div
-                      key={i}
-                      className="flex items-center justify-between text-xs bg-slate-950/70 border border-slate-800 rounded px-2.5 py-1.5"
-                    >
-                      <span>
-                        <span className="text-slate-300">{inst?.alias ?? cs.instanceId}</span> ·{' '}
-                        <span className="text-slate-400">{cs.controlId}:</span>{' '}
-                        <span className="text-amber-300 font-medium">{cs.value}</span>
-                      </span>
-                      <button
-                        onClick={() =>
-                          runAnalysis({
-                            ...doc,
-                            controlStates: doc.controlStates.filter((_, idx) => idx !== i),
-                          })
-                        }
-                        className="text-slate-500 hover:text-rose-400 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
+            <ControlEditor
+              activeInstances={activeInstances}
+              rack={rack}
+              controlStates={doc.controlStates}
+              ctrlInstance={ctrlInstance}
+              ctrlId={ctrlId}
+              ctrlList={ctrlList}
+              ctrlValue={ctrlValue}
+              onCtrlInstanceChange={(instanceId) => {
+                setCtrlInstance(instanceId);
+                setCtrlId('');
+              }}
+              onCtrlIdChange={setCtrlId}
+              onCtrlValueChange={setCtrlValue}
+              onAddControlState={addControlState}
+              onRemoveControlState={removeControlState}
+            />
           </div>
         </div>
       )}
