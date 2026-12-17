@@ -163,7 +163,8 @@ export function analyzePatch(
       }
 
       // Passive multiple multi-source check
-      if (to.jack.direction === 'bidirectional' && from.jack.direction === 'output') {
+      const passiveInput = to.jack.direction === 'input' && to.jack.polarity === 'passive';
+      if ((to.jack.direction === 'bidirectional' || passiveInput) && from.jack.direction === 'output') {
         const groupKey = `${to.instance.instanceId}:${to.jack.group ?? to.jack.id}`;
         const prev = passiveMultipleSources.get(groupKey) ?? 0;
         passiveMultipleSources.set(groupKey, prev + 1);

@@ -134,6 +134,26 @@ describe('Eurorack Core Engine (TDD)', () => {
     expect(adapted.notes.length).toBeGreaterThan(0);
   });
 
+  it('warns for two sources on one passive multiple, not for a separate group', () => {
+    const patch = new OfflinePatchDesigner().design({
+      presetId: 'duophonic-vibrato', rack, modules: modulesMap, activeInstanceIds: [],
+    });
+    const cable = (id: string, instanceId: string, jackId: string) => ({
+      id, from: { instanceId: `mother-32-${id}`, jackId: 'vca-out' }, to: { instanceId, jackId },
+    });
+    const warnings = (connections: PatchDocument['connections']) =>
+      analyzePatch({ ...patch, connections }, rack, modulesMap).verification.advisories
+        .filter((a) => a.code === 'PASSIVE_MULT_MULTI_SOURCE').map((a) => a.connectionId);
+
+    expect(warnings([
+      cable('1', 'a-180-2-1', 'grp1-1'), cable('2', 'a-180-2-1', 'grp2-1'),
+      cable('3', 'a-180-2-1', 'grp1-2'),
+    ])).toEqual(['3']);
+    expect(warnings([
+      cable('1', 'mother-32-3', 'mult-in'), cable('2', 'mother-32-3', 'mult-in'),
+    ])).toEqual(['2']);
+  });
+
   it('exports patch to Markdown and valid Mermaid diagram', () => {
     const designer = new OfflinePatchDesigner();
     const base = designer.design({
