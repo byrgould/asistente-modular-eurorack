@@ -51,26 +51,24 @@ export function adaptPatch(patch: PatchDocument, req: AdaptationRequest): Adapta
       return c;
     });
 
-    const hasXohOutputFromQpas = rerouted.some(
-      (c) => c.from.instanceId === 'qpas-1' && c.to.instanceId === 'xoh-1',
-    );
-    if (!hasXohOutputFromQpas) {
-      rerouted.push(
-        {
-          id: `adapt-qpas-l-${Date.now()}`,
-          from: { instanceId: 'qpas-1', jackId: 'lp-l' },
-          to: { instanceId: 'xoh-1', jackId: 'cha-l' },
-          note: 'Salida Paso Bajo izquierda hacia XOH.',
-        },
-        {
-          id: `adapt-qpas-r-${Date.now()}`,
-          from: { instanceId: 'qpas-1', jackId: 'lp-r' },
-          to: { instanceId: 'xoh-1', jackId: 'cha-r' },
-          note: 'Salida Paso Bajo derecha hacia XOH.',
-        },
-      );
-      notes.push('Conectadas las salidas estéreo LP de QPAS hacia XOH ChA L/R.');
+    const addedOutputs: string[] = [];
+    for (const side of ['l', 'r']) {
+      const target = `cha-${side}`;
+      const occupied = rerouted.some((c) => c.to.instanceId === 'xoh-1' && (
+        c.to.jackId === target || (c.from.instanceId === 'qpas-1' && c.from.jackId.endsWith(`-${side}`))
+      ));
+      if (occupied) continue;
+      const note = `Salida Paso Bajo ${side === 'l' ? 'izquierda' : 'derecha'} hacia XOH.`;
+      rerouted.push({
+        id: `adapt-qpas-${side}-${Date.now()}`,
+        from: { instanceId: 'qpas-1', jackId: `lp-${side}` },
+        to: { instanceId: 'xoh-1', jackId: target },
+        note,
+      });
+      addedOutputs.push(note);
     }
+    if (addedOutputs.length === 2) notes.push('Conectadas las salidas estéreo LP de QPAS hacia XOH ChA L/R.');
+    else if (addedOutputs.length === 1) notes.push(addedOutputs[0]);
 
     if (activeSet.has('multimod-1')) {
       rerouted.push(

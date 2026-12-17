@@ -134,6 +134,24 @@ describe('Eurorack Core Engine (TDD)', () => {
     expect(adapted.notes.length).toBeGreaterThan(0);
   });
 
+  it('completes a partial QPAS stereo pair without duplicating the existing cable', () => {
+    const base = new OfflinePatchDesigner().design({
+      presetId: 'duophonic-vibrato', rack, modules: modulesMap, activeInstanceIds: ['qpas-1', 'xoh-1'],
+    });
+    const left = {
+      id: 'existing-left', from: { instanceId: 'qpas-1', jackId: 'lp-l' },
+      to: { instanceId: 'xoh-1', jackId: 'cha-l' },
+    };
+    const request = { action: 'add-stereo-filter-qpas' as const, rack, modules: modulesMap };
+    const { patch } = adaptPatch({ ...base, connections: [left] }, request);
+    expect(patch.connections).toHaveLength(2);
+    expect(patch.connections[0]).toEqual(left);
+    expect(patch.connections[1]).toMatchObject({
+      from: { instanceId: 'qpas-1', jackId: 'lp-r' }, to: { instanceId: 'xoh-1', jackId: 'cha-r' },
+    });
+    expect(adaptPatch(patch, request).patch.connections).toEqual(patch.connections);
+  });
+
   it('exports patch to Markdown and valid Mermaid diagram', () => {
     const designer = new OfflinePatchDesigner();
     const base = designer.design({
