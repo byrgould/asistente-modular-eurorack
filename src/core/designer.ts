@@ -71,19 +71,23 @@ export class OfflinePatchDesigner implements DesignerProvider {
   readonly label = 'Motor Determinista Offline';
 
   design(request: DesignRequest): AnalyzedPatch {
+    type RecipeDraft = Pick<
+      PatchDocument,
+      'title' | 'goal' | 'tags' | 'personalNotes' | 'connections' | 'controlStates'
+    >;
+
     const active = new Set(request.activeInstanceIds);
     const now = new Date().toISOString();
-
-    let title = '';
-    let goal = request.customGoal?.trim() ?? '';
-    let tags: string[] = [];
-    let personalNotes = '';
-    const connections: PatchConnection[] = [];
-    const controlStates: PatchControlState[] = [];
-
+    const customGoal = request.customGoal?.trim() ?? '';
     const has = (id: string) => active.has(id);
 
-    if (request.presetId === 'duophonic-vibrato') {
+    const buildDuophonicVibrato = (goal: string): RecipeDraft => {
+      let title = '';
+      let tags: string[] = [];
+      let personalNotes = '';
+      const connections: PatchConnection[] = [];
+      const controlStates: PatchControlState[] = [];
+
       title = 'Duofonía Cycle Unique + Vibrato Unipolar Positivo con Delay';
       goal =
         goal ||
@@ -287,7 +291,17 @@ export class OfflinePatchDesigner implements DesignerProvider {
 
       personalNotes =
         'Filtros sin modular por ahora. Para vibrato 0 ms sin mover la perilla Delay, conecta Maths CH. 3 Variable Out (+5V en CW) hacia A-147-2 VCA CV.';
-    } else if (request.presetId === 'nuss-poly-animation') {
+
+      return { title, goal, tags, personalNotes, connections, controlStates };
+    };
+
+    const buildNussPolyAnimation = (goal: string): RecipeDraft => {
+      let title = '';
+      let tags: string[] = [];
+      let personalNotes = '';
+      const connections: PatchConnection[] = [];
+      const controlStates: PatchControlState[] = [];
+
       title = 'Polifonía N.U.S.S. de 8 Voces con MultiMod y QPAS';
       goal = goal || 'Sistema N.U.S.S. completo sincronizado por Channel Index y modulación espacial en QPAS.';
       tags = ['nuss', 'polifonia', 'wavetable', 'qxg', 'qpas'];
@@ -340,7 +354,17 @@ export class OfflinePatchDesigner implements DesignerProvider {
         { instanceId: 'maths-1', controlId: 'ch1-cycle-btn', value: 'ON' },
       );
       personalNotes = 'Asume conexión trasera N.U.S.S. entre MultiWAVE, PoliMATHS y los dos QXG (si no la usas, parchea los canales 1-4 frontalmente).';
-    } else if (request.presetId === 'generative-ambient-qpas') {
+
+      return { title, goal, tags, personalNotes, connections, controlStates };
+    };
+
+    const buildGenerativeAmbientQpas = (goal: string): RecipeDraft => {
+      let title = '';
+      let tags: string[] = [];
+      let personalNotes = '';
+      const connections: PatchConnection[] = [];
+      const controlStates: PatchControlState[] = [];
+
       title = 'Drone Ambiental Estéreo en QPAS + MultiMod';
       goal = goal || 'Paisaje sonoro evolutivo con dos Mother-32 en drone filtrados en estéreo por QPAS.';
       tags = ['ambient', 'drone', 'qpas', 'multimod', 'estereo'];
@@ -385,8 +409,18 @@ export class OfflinePatchDesigner implements DesignerProvider {
         { instanceId: 'multimod-1', controlId: 'phase', value: '1:00' },
       );
       personalNotes = 'Prueba conectar EOR de Maths en los jacks !!¡¡ de QPAS para pinguear los picos resonantes.';
-    } else {
+
+      return { title, goal, tags, personalNotes, connections, controlStates };
+    };
+
+    const buildExpressiveTouch = (goal: string): RecipeDraft => {
       // expressive-touch
+      let title = '';
+      let tags: string[] = [];
+      let personalNotes = '';
+      const connections: PatchConnection[] = [];
+      const controlStates: PatchControlState[] = [];
+
       title = 'Control Táctil Expresivo con PrssPnt';
       goal = goal || 'Usar Make Noise PrssPnt para articular notas, abrir el filtro y dosificar vibrato con un dedo.';
       tags = ['prsspnt', 'expresivo', 'tactil', 'performance'];
@@ -435,7 +469,22 @@ export class OfflinePatchDesigner implements DesignerProvider {
         { instanceId: 'prsspnt-1', controlId: 'slew', value: '1:00' },
       );
       personalNotes = 'Usa Toggled Gate Out para encender o apagar otra voz o efecto alternando con toques rápidos.';
+
+      return { title, goal, tags, personalNotes, connections, controlStates };
+    };
+
+    let recipe: RecipeDraft;
+    if (request.presetId === 'duophonic-vibrato') {
+      recipe = buildDuophonicVibrato(customGoal);
+    } else if (request.presetId === 'nuss-poly-animation') {
+      recipe = buildNussPolyAnimation(customGoal);
+    } else if (request.presetId === 'generative-ambient-qpas') {
+      recipe = buildGenerativeAmbientQpas(customGoal);
+    } else {
+      recipe = buildExpressiveTouch(customGoal);
     }
+
+    const { title, goal, tags, personalNotes, connections, controlStates } = recipe;
 
     const doc: PatchDocument = {
       schemaVersion: 1,
