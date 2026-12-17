@@ -21,6 +21,22 @@ const rack = JSON.parse(
 ) as RackConfig;
 
 describe('Eurorack Core Engine (TDD)', () => {
+  it('reports unused A-185-2 switches for each patched instance regardless of its ID', () => {
+    const original = rack.instances.find((i) => i.moduleId === 'doepfer-a-185-2')!;
+    const extra = { ...original, instanceId: 'second-adder' };
+    const patch = new OfflinePatchDesigner().design({
+      presetId: 'duophonic-vibrato', rack, modules: modulesMap, activeInstanceIds: ['utune-1'],
+    });
+    const connections = [original, extra].map(({ instanceId }, i) => ({
+      id: `voice-${i}`, from: { instanceId: 'utune-1', jackId: `cv-out-${i + 1}` },
+      to: { instanceId, jackId: 'in-2' },
+    }));
+    const result = analyzePatch({ ...patch, connections }, { ...rack, instances: [...rack.instances, extra] }, modulesMap);
+    const tips = result.verification.advisories.filter((a) => a.code === 'A185_2_UNUSED_NORM_TIP');
+    expect(tips.map((tip) => tip.instanceId)).toEqual([original.instanceId, extra.instanceId]);
+    expect(new Set(tips.map((tip) => tip.id)).size).toBe(2);
+  });
+
   it('orders unordered connections logically, detects broken normalizations, and never blocks experimental patches', () => {
     const unorderedPatch: PatchDocument = {
       schemaVersion: 1,

@@ -295,18 +295,18 @@ export function analyzePatch(
   }
 
   // Check if A-185-2 is used and remind about unused switch normalization
-  if (patchedJacksByInstance.has('a-185-2-1')) {
-    const usedJacks = patchedJacksByInstance.get('a-185-2-1')!;
+  for (const [instanceId, usedJacks] of patchedJacksByInstance) {
+    if (rackMap.get(instanceId)?.moduleId !== 'doepfer-a-185-2') continue;
     const missingInputs = ['in-1', 'in-2', 'in-3', 'in-4'].filter((id) => !usedJacks.has(id));
     if (missingInputs.length > 0) {
       advisories.push({
-        id: 'adv-a185-2-norm',
+        id: instanceId === 'a-185-2-1' ? 'adv-a185-2-norm' : `adv-a185-2-norm-${instanceId}`,
         severity: 'info',
         code: 'A185_2_UNUSED_NORM_TIP',
         title: 'Doepfer A-185-2: revisa los interruptores de entradas vacías',
         detail:
           'Cada entrada sin cable del A-185-2 suma o resta +1V si su interruptor no está en el centro (0). Déjalos en 0 salvo que quieras transponer por octavas.',
-        instanceId: 'a-185-2-1',
+        instanceId,
       });
     }
   }
