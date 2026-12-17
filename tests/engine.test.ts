@@ -87,6 +87,16 @@ describe('Eurorack Core Engine (TDD)', () => {
     expect(analyzed.explanation.pitchAndGateFlow.length).toBe(1);
   });
 
+  it('keeps settings for active voices but omits the inactive third Mother-32', () => {
+    const patch = new OfflinePatchDesigner().design({
+      presetId: 'duophonic-vibrato', rack, modules: modulesMap,
+      activeInstanceIds: ['mother-32-1', 'mother-32-2', 'utune-1'],
+    });
+
+    expect(patch.controlStates).toContainEqual({ instanceId: 'mother-32-1', controlId: 'vca-mode', value: 'EG' });
+    expect(patch.controlStates.filter((c) => !patch.activeInstanceIds.includes(c.instanceId))).toEqual([]);
+  });
+
   it('designs an offline patch from an objective and respects active modules', () => {
     const designer = new OfflinePatchDesigner();
     const designed = designer.design({

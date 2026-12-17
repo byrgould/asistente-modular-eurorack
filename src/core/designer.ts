@@ -448,7 +448,7 @@ export class OfflinePatchDesigner implements DesignerProvider {
       personalNotes,
       activeInstanceIds: request.activeInstanceIds,
       connections,
-      controlStates,
+      controlStates: controlStates.filter((control) => has(control.instanceId)),
     };
 
     return analyzePatch(doc, request.rack, request.modules);
