@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { ModuleSpec, PatchDocument, RackConfig } from '../src/core/types';
 import { analyzePatch } from '../src/core/analyzer';
-import { OfflinePatchDesigner } from '../src/core/designer';
+import { OfflinePatchDesigner, type DesignPresetId } from '../src/core/designer';
 import { adaptPatch } from '../src/core/adapter';
 import { exportPatchToMarkdown, exportPatchToMermaid } from '../src/core/exporter';
 
@@ -19,6 +19,83 @@ for (const file of fs.readdirSync(path.join(ROOT, 'data', 'modules'))) {
 const rack = JSON.parse(
   fs.readFileSync(path.join(ROOT, 'data', 'rack.json'), 'utf-8'),
 ) as RackConfig;
+
+type RackEntry = [instanceId: string, moduleId: string, order?: number];
+
+const PRESET_IDS: DesignPresetId[] = [
+  'duophonic-vibrato',
+  'nuss-poly-animation',
+  'generative-ambient-qpas',
+  'expressive-touch',
+];
+
+function rackOf(entries: RackEntry[]): RackConfig {
+  return {
+    schemaVersion: 1,
+    name: 'Rack de prueba',
+    description: 'Rack con identificadores personalizados',
+    instances: entries.map(([instanceId, moduleId, order], index) => ({
+      instanceId,
+      moduleId,
+      alias: instanceId,
+      active: true,
+      order: order ?? index + 1,
+    })),
+  };
+}
+
+function design(
+  presetId: DesignPresetId,
+  testRack: RackConfig,
+  activeInstanceIds: string[],
+) {
+  return new OfflinePatchDesigner().design({
+    presetId,
+    rack: testRack,
+    modules: modulesMap,
+    activeInstanceIds,
+  });
+}
+
+function activeIds(config: RackConfig): string[] {
+  return config.instances.filter((instance) => instance.active).map((instance) => instance.instanceId);
+}
+
+function renamedRackOf(config: RackConfig) {
+  const active = config.instances.filter((instance) => instance.active);
+  const renamedByCanonical = new Map(
+    active.map((instance, index) => [instance.instanceId, `renamed-${index + 1}`]),
+  );
+  const canonicalByRenamed = new Map(
+    [...renamedByCanonical].map(([canonical, renamed]) => [renamed, canonical]),
+  );
+  const testRack = rackOf(
+    [...active]
+      .reverse()
+      .map(
+        (instance): RackEntry => [
+          renamedByCanonical.get(instance.instanceId)!,
+          instance.moduleId,
+          instance.order,
+        ],
+      ),
+  );
+  return { testRack, canonicalByRenamed };
+}
+
+function expectNoOrphanEndpoints(designed: ReturnType<typeof design>) {
+  const active = new Set(designed.activeInstanceIds);
+  for (const connection of designed.connections) {
+    expect(active.has(connection.from.instanceId)).toBe(true);
+    expect(active.has(connection.to.instanceId)).toBe(true);
+  }
+  for (const controlState of designed.controlStates) {
+    expect(active.has(controlState.instanceId)).toBe(true);
+  }
+  expect(
+    designed.verification.advisories.some((advisory) => advisory.code === 'UNKNOWN_ENDPOINT'),
+  ).toBe(false);
+}
 
 describe('Eurorack Core Engine (TDD)', () => {
   it('orders unordered connections logically, detects broken normalizations, and never blocks experimental patches', () => {
@@ -111,6 +188,61 @@ describe('Eurorack Core Engine (TDD)', () => {
     expect(designed.connections.length).toBeGreaterThanOrEqual(15);
     expect(designed.connections.some((c) => c.to.jackId === 'delay-reset')).toBe(true);
     expect(designed.explanation.pitchAndGateFlow.length).toBeGreaterThan(0);
+  });
+
+  it.each(PRESET_IDS)('matches the canonical %s baseline on a renamed rack', (presetId) => {
+    const baseline = design(presetId, rack, activeIds(rack));
+    const { testRack, canonicalByRenamed } = renamedRackOf(rack);
+    const renamed = design(presetId, testRack, activeIds(testRack));
+
+    expect(baseline.connections.length).toBeGreaterThan(0);
+    expect(baseline.controlStates.length).toBeGreaterThan(0);
+    expectNoOrphanEndpoints(baseline);
+    expect(
+      renamed.connections.map((connection) => ({
+        ...connection,
+        from: {
+          ...connection.from,
+          instanceId: canonicalByRenamed.get(connection.from.instanceId),
+        },
+        to: {
+          ...connection.to,
+          instanceId: canonicalByRenamed.get(connection.to.instanceId),
+        },
+      })),
+    ).toEqual(baseline.connections);
+    expect(
+      renamed.controlStates.map((controlState) => ({
+        ...controlState,
+        instanceId: canonicalByRenamed.get(controlState.instanceId),
+      })),
+    ).toEqual(baseline.controlStates);
+    expectNoOrphanEndpoints(renamed);
+  });
+
+  it('keeps a missing voice absent while resolving an active replacement', () => {
+    const testRack = rackOf([
+      ['utune-1', 'tubbutec-utune', 1],
+      ['utune-active', 'tubbutec-utune', 2],
+      ['mother-32-2', 'moog-mother-32', 3],
+      ['buffer', 'doepfer-a-180-3', 4],
+    ]);
+    const patch = design('duophonic-vibrato', testRack, ['utune-active', 'mother-32-2', 'buffer']);
+
+    expect(patch.connections.find((connection) => connection.id === 'dv-p1')).toBeUndefined();
+    expect(patch.connections.find((connection) => connection.id === 'dv-p2')).toMatchObject({
+      from: { instanceId: 'utune-active', jackId: 'cv-out-2' },
+      to: { instanceId: 'mother-32-2', jackId: 'vco-1v-oct' },
+    });
+    expect(
+      patch.connections.filter((connection) => connection.to.jackId === 'vco-1v-oct'),
+    ).toHaveLength(1);
+    expect(patch.controlStates).toContainEqual({
+      instanceId: 'utune-active',
+      controlId: 'assign-mode',
+      value: 'Cycle Unique',
+    });
+    expectNoOrphanEndpoints(patch);
   });
 
   it('adapts an existing patch when replacing or removing an active module', () => {

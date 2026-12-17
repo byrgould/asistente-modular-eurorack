@@ -56,6 +56,58 @@ export interface DesignRequest {
   activeInstanceIds: string[];
 }
 
+const PRESET_MODULE_SLOTS: Record<string, string[]> = {
+  'moog-mother-32': ['mother-32-1', 'mother-32-2', 'mother-32-3'],
+  'tubbutec-utune': ['utune-1'],
+  'make-noise-maths': ['maths-1'],
+  'make-noise-multimod': ['multimod-1'],
+  'make-noise-multiwave': ['multiwave-1'],
+  'make-noise-polimaths': ['polimaths-1'],
+  'make-noise-qxg': ['qxg-1', 'qxg-2'],
+  'make-noise-qpas': ['qpas-1'],
+  'make-noise-xoh': ['xoh-1'],
+  'make-noise-prsspnt': ['prsspnt-1'],
+  'doepfer-a-147-2': ['a-147-2-1'],
+  'doepfer-a-183-2': ['a-183-2-1'],
+  'doepfer-a-180-3': ['a-180-3-1'],
+  'doepfer-a-141-4': ['a-141-4-1'],
+  'doepfer-a-166': ['a-166-1'],
+};
+
+const CANONICAL_SLOT_IDS = new Set(Object.values(PRESET_MODULE_SLOTS).flat());
+
+function resolvePresetSlots(rack: RackConfig, active: Set<string>): Map<string, string> {
+  const resolved = new Map<string, string>();
+  const used = new Set<string>();
+
+  // Keep canonical IDs in their own slots when the installed module matches.
+  for (const instance of rack.instances) {
+    const slots = PRESET_MODULE_SLOTS[instance.moduleId];
+    if (slots?.includes(instance.instanceId) && active.has(instance.instanceId)) {
+      resolved.set(instance.instanceId, instance.instanceId);
+      used.add(instance.instanceId);
+    }
+  }
+
+  // Fill remaining slots with the remaining active same-model modules in rack order.
+  const available = rack.instances
+    .map((instance, index) => ({ instance, index }))
+    .filter(({ instance }) => active.has(instance.instanceId) && !used.has(instance.instanceId))
+    .sort((a, b) => a.instance.order - b.instance.order || a.index - b.index);
+
+  for (const [moduleId, slots] of Object.entries(PRESET_MODULE_SLOTS)) {
+    for (const slot of slots) {
+      if (resolved.has(slot)) continue;
+      const matchIndex = available.findIndex(({ instance }) => instance.moduleId === moduleId);
+      if (matchIndex === -1) continue;
+      const [match] = available.splice(matchIndex, 1);
+      resolved.set(slot, match.instance.instanceId);
+    }
+  }
+
+  return resolved;
+}
+
 export interface DesignerProvider {
   readonly id: string;
   readonly label: string;
@@ -81,7 +133,9 @@ export class OfflinePatchDesigner implements DesignerProvider {
     const connections: PatchConnection[] = [];
     const controlStates: PatchControlState[] = [];
 
-    const has = (id: string) => active.has(id);
+    const slotInstances = resolvePresetSlots(request.rack, active);
+    const has = (id: string) =>
+      CANONICAL_SLOT_IDS.has(id) ? slotInstances.has(id) : active.has(id);
 
     if (request.presetId === 'duophonic-vibrato') {
       title = 'Duofonía Cycle Unique + Vibrato Unipolar Positivo con Delay';
@@ -435,6 +489,23 @@ export class OfflinePatchDesigner implements DesignerProvider {
         { instanceId: 'prsspnt-1', controlId: 'slew', value: '1:00' },
       );
       personalNotes = 'Usa Toggled Gate Out para encender o apagar otra voz o efecto alternando con toques rápidos.';
+    }
+
+    for (let index = connections.length - 1; index >= 0; index--) {
+      const connection = connections[index];
+      const source = slotInstances.get(connection.from.instanceId);
+      const target = slotInstances.get(connection.to.instanceId);
+      if (!source || !target) {
+        connections.splice(index, 1);
+        continue;
+      }
+      connection.from.instanceId = source;
+      connection.to.instanceId = target;
+    }
+    for (let index = controlStates.length - 1; index >= 0; index--) {
+      const instanceId = slotInstances.get(controlStates[index].instanceId);
+      if (instanceId) controlStates[index].instanceId = instanceId;
+      else controlStates.splice(index, 1);
     }
 
     const doc: PatchDocument = {
