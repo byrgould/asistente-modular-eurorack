@@ -4,15 +4,15 @@
   "name": "Korg ARP Odyssey (Rev. 1/2/3)",
   "manufacturer": "Korg / ARP",
   "category": "Semi-Modular Analog Duophonic Synthesizer",
-  "revision": 1,
-  "lastReviewed": "2026-12-23",
+  "revision": 2,
+  "lastReviewed": "2026-12-24",
   "sources": ["ARP_ODYSSEY_OM_EFGSJ3.pdf"],
   "summary": "Sintetizador analógico duofónico de 2 VCOs (con hard sync, modulación en anillo digital y LFO/Sample & Hold), filtro paso bajo conmutable entre las tres revisiones históricas (Rev. 1 12 dB/oct, Rev. 2 y Rev. 3 24 dB/oct), filtro paso alto, VCA con Drive, envolventes ADSR y AR, y conectividad CV/Gate/Trigger + MIDI/USB en el panel trasero.",
   "roleInSystem": "Actúa como voz analógica monofónica o duofónica completa (prioridad grave en VCO-1 y aguda en VCO-2), procesador de audio externo a través de su VCF/VCA, o controlador maestro 1V/Oct y Gate (+10V) / Trigger (+10V).",
   "jacks": [
     { "id": "midi-in", "label": "MIDI IN (DIN 5 pines)", "direction": "input", "signalTypes": ["midi"], "polarity": "digital", "group": "Control / MIDI", "description": "Entrada MIDI DIN estándar para recibir notas externas." },
     { "id": "usb-midi", "label": "USB Type-B (MIDI)", "direction": "bidirectional", "signalTypes": ["midi"], "polarity": "digital", "group": "Control / MIDI", "description": "Puerto USB para transmitir y recibir MIDI bidireccional con computadora." },
-    { "id": "cv-in", "label": "CV IN (3.5 mm)", "direction": "input", "signalTypes": ["cv-pitch"], "polarity": "bipolar", "voltageRange": "1V/Oct (respuesta VCO: C3 = 0V, C6 = 3V)", "group": "CV / Gate / Trig", "description": "Entrada 1V/Oct para controlar el pitch desde secuenciadores o interfaces CV externas." },
+    { "id": "cv-in", "label": "CV IN (3.5 mm)", "direction": "input", "signalTypes": ["cv-pitch"], "polarity": "bipolar", "voltageRange": "1V/Oct", "group": "CV / Gate / Trig", "description": "Entrada 1V/Oct para controlar el pitch desde secuenciadores o interfaces CV externas." },
     { "id": "cv-out", "label": "CV OUT (3.5 mm)", "direction": "output", "signalTypes": ["cv-pitch"], "polarity": "unipolar-positive", "voltageRange": "1V/Oct (teclado interno)", "group": "CV / Gate / Trig", "description": "Salida 1V/Oct generada por el teclado interno del ARP Odyssey." },
     { "id": "gate-in", "label": "GATE IN (3.5 mm)", "direction": "input", "signalTypes": ["gate"], "polarity": "digital", "voltageRange": "+3V mínimo", "group": "CV / Gate / Trig", "description": "Entrada Gate externa para sostener las envolventes." },
     { "id": "gate-out", "label": "GATE OUT (3.5 mm)", "direction": "output", "signalTypes": ["gate"], "polarity": "digital", "voltageRange": "+10V (tecla pulsada) / 0V (reposo)", "group": "CV / Gate / Trig", "description": "Salida Gate del teclado interno (+10V mientras haya al menos una tecla pulsada)." },
@@ -81,6 +81,7 @@
     "Con VCO-2 SYNC en OFF, al pulsar dos teclas a la vez ofrece duofonía real (VCO-1 prioridad grave, VCO-2 prioridad aguda) compartiendo un único VCF y VCA.",
     "Conectar GATE OUT (+10V) a TRIG IN con un cable mini-phone evita que la envolvente ADSR se redispare al ligar notas (modo legato).",
     "El selector VCF TYPE cambia entre los filtros históricos Rev. 1 (12 dB/oct), Rev. 2 (24 dB/oct) y Rev. 3 (24 dB/oct).",
-    "Conectar PHONES hacia EXT AUDIO INPUT crea un lazo de auto-retroalimentación analógica regulado por la perilla trasera Headphone Volume."
+    "Conectar PHONES hacia EXT AUDIO INPUT crea un lazo de auto-retroalimentación analógica regulado por la perilla trasera Headphone Volume.",
+    "El manual especifica 1 V/oct para Keyboard CV IN/OUT; la referencia C3 (0 V) a C6 (3 V) aparece bajo el apartado VCF (no existe un jack 3.5 mm dedicado para VCF Cutoff)."
   ]
 }
