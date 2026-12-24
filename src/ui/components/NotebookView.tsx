@@ -1,8 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { Suspense, useMemo, useState } from 'react';
 import { Calendar, Download, FolderOpen, Search, Tag, Trash2 } from 'lucide-react';
 import type { AnalyzedPatch, ModuleSpec, RackConfig } from '../../core/types';
+import { analyzePatch } from '../../core/analyzer';
 import { api } from '../api';
-import { PatchDiagram } from './PatchDiagram';
+
+const PatchDiagram = React.lazy(() =>
+  import('./PatchDiagram').then((m) => ({ default: m.PatchDiagram })),
+);
 
 interface NotebookViewProps {
   patches: AnalyzedPatch[];
@@ -25,6 +29,7 @@ export const NotebookView: React.FC<NotebookViewProps> = ({
   const [search, setSearch] = useState('');
   const [tagFilter, setTagFilter] = useState('ALL');
   const [selectedId, setSelectedId] = useState<string>(patches[0]?.id ?? '');
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const allTags = useMemo(() => {
@@ -47,8 +52,13 @@ export const NotebookView: React.FC<NotebookViewProps> = ({
   }, [patches, search, tagFilter]);
 
   const active = useMemo(
-    () => patches.find((p) => p.id === selectedId) ?? filtered[0] ?? null,
-    [patches, filtered, selectedId],
+    () => filtered.find((p) => p.id === selectedId) ?? filtered[0] ?? null,
+    [filtered, selectedId],
+  );
+
+  const analyzedActive = useMemo(
+    () => (active ? analyzePatch(active, rack, modulesMap) : null),
+    [active, rack, modulesMap],
   );
 
   const handleExportMd = async (patch: AnalyzedPatch) => {
@@ -62,17 +72,30 @@ export const NotebookView: React.FC<NotebookViewProps> = ({
       a.download = `${patch.id}.md`;
       a.click();
       URL.revokeObjectURL(url);
-    } catch (err: any) {
-      setErrorMsg(err?.message ?? 'No se pudo exportar el archivo Markdown.');
+    } catch (err: unknown) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'No se pudo exportar el archivo Markdown.',
+      );
     }
   };
 
-  const handleDelete = async (id: string) => {
+  const handleDelete = async (patch: AnalyzedPatch) => {
+    if (deletingId) return;
+    if (
+      !window.confirm(
+        `¿Eliminar el patch "${patch.title}" (${patch.id}) del Cuaderno? Esta acción borra los archivos .json y .md.`,
+      )
+    ) {
+      return;
+    }
+    setDeletingId(patch.id);
     setErrorMsg(null);
     try {
-      await onDeletePatch(id);
-    } catch (err: any) {
-      setErrorMsg(err?.message ?? 'No se pudo eliminar el patch.');
+      await onDeletePatch(patch.id);
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'No se pudo eliminar el patch.');
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -163,8 +186,11 @@ export const NotebookView: React.FC<NotebookViewProps> = ({
                   <Download className="w-3.5 h-3.5" /> Exportar .md
                 </button>
                 <button
-                  onClick={() => handleDelete(active.id)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-rose-900/60 bg-rose-950/30 hover:bg-rose-900/50 px-2.5 py-1.5 text-xs text-rose-300 cursor-pointer"
+                  onClick={() => handleDelete(active)}
+                  disabled={deletingId === active.id}
+                  aria-label="Eliminar patch"
+                  title="Eliminar patch"
+                  className="inline-flex items-center gap-1 rounded-lg border border-rose-900/60 bg-rose-950/30 hover:bg-rose-900/50 disabled:opacity-40 px-2.5 py-1.5 text-xs text-rose-300 cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
@@ -185,7 +211,17 @@ export const NotebookView: React.FC<NotebookViewProps> = ({
               </div>
             )}
 
-            <PatchDiagram patch={active} rack={rack} modules={modulesMap} theme={theme} />
+            {analyzedActive && (
+              <Suspense
+                fallback={
+                  <div className="h-[360px] rounded-xl border border-slate-800 bg-slate-950/60 flex items-center justify-center text-xs text-slate-400">
+                    Cargando diagrama interactivo...
+                  </div>
+                }
+              >
+                <PatchDiagram patch={analyzedActive} rack={rack} modules={modulesMap} theme={theme} />
+              </Suspense>
+            )}
           </div>
         ) : (
           <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-8 text-center text-sm text-slate-400">
