@@ -14,6 +14,13 @@ export class StorageValidationError extends Error {
   }
 }
 
+export class StorageConflictError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'StorageConflictError';
+  }
+}
+
 function assertSafeId(id: string, kind: string): void {
   if (!SAFE_ID_REGEX.test(id)) {
     throw new StorageValidationError(`Identificador inválido para ${kind}: "${id}"`);
@@ -64,7 +71,11 @@ export function loadModules(dataDir: string): Map<string, ModuleSpec> {
   return map;
 }
 
-export function saveModule(dataDir: string, spec: ModuleSpec): ModuleSpec {
+export function saveModule(
+  dataDir: string,
+  spec: ModuleSpec,
+  options?: { overwrite?: boolean },
+): ModuleSpec {
   assertSafeId(spec.id, 'módulo');
   const validated = ModuleSpecSchema.parse({
     ...spec,
@@ -74,7 +85,11 @@ export function saveModule(dataDir: string, spec: ModuleSpec): ModuleSpec {
   assertUniqueIds(validated.controls, 'control', `el módulo "${validated.id}"`);
   const dir = path.join(dataDir, 'modules');
   ensureDir(dir);
-  writeFileAtomic(path.join(dir, `${validated.id}.json`), JSON.stringify(validated, null, 2) + '\n');
+  const filePath = path.join(dir, `${validated.id}.json`);
+  if (options?.overwrite === false && fs.existsSync(filePath)) {
+    throw new StorageConflictError(`Ya existe un módulo con el ID "${validated.id}".`);
+  }
+  writeFileAtomic(filePath, JSON.stringify(validated, null, 2) + '\n');
   return validated;
 }
 
@@ -121,7 +136,11 @@ export function listPatches(dataDir: string): AnalyzedPatch[] {
   return patches.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
-export function savePatch(dataDir: string, patch: PatchDocument): AnalyzedPatch {
+export function savePatch(
+  dataDir: string,
+  patch: PatchDocument,
+  options?: { overwrite?: boolean },
+): AnalyzedPatch {
   assertSafeId(patch.id, 'patch');
   const dir = path.join(dataDir, 'patches');
   ensureDir(dir);
@@ -131,13 +150,17 @@ export function savePatch(dataDir: string, patch: PatchDocument): AnalyzedPatch 
     updatedAt: new Date().toISOString(),
   });
 
+  const jsonPath = path.join(dir, `${doc.id}.json`);
+  const mdPath = path.join(dir, `${doc.id}.md`);
+  if (options?.overwrite === false && fs.existsSync(jsonPath)) {
+    throw new StorageConflictError(`Ya existe un patch con el ID "${doc.id}".`);
+  }
+
   const modules = loadModules(dataDir);
   const rack = loadRack(dataDir);
   const analyzed = analyzePatch(doc, rack, modules);
   const md = exportPatchToMarkdown(analyzed, rack, modules);
 
-  const jsonPath = path.join(dir, `${doc.id}.json`);
-  const mdPath = path.join(dir, `${doc.id}.md`);
   const hadPriorJson = fs.existsSync(jsonPath);
   const priorJson = hadPriorJson ? fs.readFileSync(jsonPath, 'utf-8') : null;
 
@@ -160,11 +183,19 @@ export function savePatch(dataDir: string, patch: PatchDocument): AnalyzedPatch 
   return analyzed;
 }
 
-export function deletePatch(dataDir: string, id: string): void {
+export function deletePatch(dataDir: string, id: string): boolean {
   assertSafeId(id, 'patch');
   const dir = path.join(dataDir, 'patches');
   const jsonPath = path.join(dir, `${id}.json`);
   const mdPath = path.join(dir, `${id}.md`);
-  if (fs.existsSync(jsonPath)) fs.unlinkSync(jsonPath);
-  if (fs.existsSync(mdPath)) fs.unlinkSync(mdPath);
+  let existed = false;
+  if (fs.existsSync(jsonPath)) {
+    fs.unlinkSync(jsonPath);
+    existed = true;
+  }
+  if (fs.existsSync(mdPath)) {
+    fs.unlinkSync(mdPath);
+    existed = true;
+  }
+  return existed;
 }

@@ -291,4 +291,108 @@ describe('Local File Persistence Storage (TDD)', () => {
     ).toThrow(/duplicado/i);
     expect(fs.readFileSync(modPath, 'utf-8')).toBe(originalMod);
   });
+
+  it('catches malformed request URLs, rejects non-canonical Origin, returns 500 on schema-invalid disk JSON, and enforces POST 409 / DELETE 404 / trimmed schemas', async () => {
+    const server = createApiServer(tmpDataDir);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const addr = server.address() as { port: number };
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+    try {
+      // Malformed scheme-relative request target must return 400 without crashing the server
+      const badUrlStatus = await new Promise<number>((resolve, reject) => {
+        const req = http.request(
+          {
+            hostname: '127.0.0.1',
+            port: addr.port,
+            path: '//a:b',
+            method: 'GET',
+            headers: { Host: `127.0.0.1:${addr.port}` },
+          },
+          (res) => {
+            res.resume();
+            res.on('end', () => resolve(res.statusCode ?? 0));
+          },
+        );
+        req.on('error', reject);
+        req.end();
+      });
+      expect(badUrlStatus).toBe(400);
+      expect((await fetch(`${baseUrl}/api/health`)).status).toBe(200);
+
+      // Non-canonical Origin headers must be rejected with 403
+      for (const badOrigin of ['http://localhost:5173/extra', 'http://user@localhost:5173']) {
+        const res = await fetch(`${baseUrl}/api/health`, { headers: { Origin: badOrigin } });
+        expect(res.status).toBe(403);
+      }
+
+      // POST /api/modules with existing ID -> 409; PUT -> 200
+      const modPath = path.join(tmpDataDir, 'modules', 'moog-mother-32.json');
+      const originalModRaw = fs.readFileSync(modPath, 'utf-8');
+      const mother32 = JSON.parse(originalModRaw);
+      const dupModRes = await fetch(`${baseUrl}/api/modules`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...mother32, name: 'Overwrite Attempt' }),
+      });
+      expect(dupModRes.status).toBe(409);
+      expect(fs.readFileSync(modPath, 'utf-8')).toBe(originalModRaw);
+
+      const putModRes = await fetch(`${baseUrl}/api/modules/moog-mother-32`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...mother32, revision: mother32.revision + 1 }),
+      });
+      expect(putModRes.status).toBe(200);
+
+      // POST /api/patches with existing ID -> 409; PUT -> 200; DELETE missing -> 404
+      const existingPatchPath = path.join(tmpDataDir, 'patches', 'duofonia-cycle-unique-vibrato.json');
+      const originalPatchRaw = fs.readFileSync(existingPatchPath, 'utf-8');
+      const existingPatch = JSON.parse(originalPatchRaw);
+      const dupPatchRes = await fetch(`${baseUrl}/api/patches`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...existingPatch, title: 'Overwrite Attempt' }),
+      });
+      expect(dupPatchRes.status).toBe(409);
+      expect(fs.readFileSync(existingPatchPath, 'utf-8')).toBe(originalPatchRaw);
+
+      const putPatchRes = await fetch(`${baseUrl}/api/patches/${existingPatch.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...existingPatch, title: 'Updated Title' }),
+      });
+      expect(putPatchRes.status).toBe(200);
+
+      const missingDelRes = await fetch(`${baseUrl}/api/patches/does-not-exist`, {
+        method: 'DELETE',
+      });
+      expect(missingDelRes.status).toBe(404);
+
+      const existingDelRes = await fetch(`${baseUrl}/api/patches/${existingPatch.id}`, {
+        method: 'DELETE',
+      });
+      expect(existingDelRes.status).toBe(200);
+
+      // Whitespace-only alias in PUT /api/rack -> 400
+      const rack = loadRack(tmpDataDir);
+      const blankAliasRack = structuredClone(rack);
+      blankAliasRack.instances[0].alias = '   ';
+      const blankAliasRes = await fetch(`${baseUrl}/api/rack`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(blankAliasRack),
+      });
+      expect(blankAliasRes.status).toBe(400);
+
+      // Schema-invalid on-disk rack.json ({}) must return 500 without leaking host paths
+      fs.writeFileSync(path.join(tmpDataDir, 'rack.json'), '{}', 'utf-8');
+      const invalidDiskRes = await fetch(`${baseUrl}/api/rack`);
+      expect(invalidDiskRes.status).toBe(500);
+      const invalidDiskBody = (await invalidDiskRes.json()) as { error: string };
+      expect(invalidDiskBody.error).not.toContain(tmpDataDir);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
 });

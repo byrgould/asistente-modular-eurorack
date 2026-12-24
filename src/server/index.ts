@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ZodError, z } from 'zod';
 import {
+  StorageConflictError,
   deletePatch,
   listPatches,
   loadModules,
@@ -11,7 +12,7 @@ import {
   savePatch,
   saveRack,
 } from './storage';
-import { PatchDocumentSchema } from '../core/schemas';
+import { ModuleSpecSchema, PatchDocumentSchema, RackConfigSchema } from '../core/schemas';
 import { analyzePatch } from '../core/analyzer';
 import { OfflinePatchDesigner } from '../core/designer';
 import { adaptPatch } from '../core/adapter';
@@ -20,7 +21,7 @@ import { exportPatchToMarkdown, exportPatchToMermaid } from '../core/exporter';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.resolve(__dirname, '..', '..', 'data');
 const PORT = Number(process.env.PORT ?? 3001);
-const HOST = process.env.HOST ?? '127.0.0.1';
+const HOST = process.env.HOST?.trim() || '127.0.0.1';
 const MAX_BODY_BYTES = 1_048_576;
 
 const designer = new OfflinePatchDesigner();
@@ -32,6 +33,20 @@ class HttpError extends Error {
   ) {
     super(message);
     this.name = 'HttpError';
+  }
+}
+
+function parseRequestSchema<T>(schema: z.ZodType<T>, input: unknown): T {
+  try {
+    return schema.parse(input);
+  } catch (err) {
+    if (err instanceof ZodError) {
+      const details = err.issues
+        .map((i) => `${i.path.join('.') || 'body'}: ${i.message}`)
+        .join('; ');
+      throw new HttpError(400, `Datos de entrada inválidos: ${details}`);
+    }
+    throw err;
   }
 }
 
@@ -88,6 +103,7 @@ function isAllowedOrigin(origin: string | undefined): boolean {
   try {
     const parsed = new URL(origin);
     return (
+      parsed.origin === origin &&
       (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
       isLoopbackHostname(parsed.hostname)
     );
@@ -173,10 +189,10 @@ export function createApiServer(dataDir = DATA_DIR): http.Server {
       return;
     }
 
-    const url = new URL(req.url ?? '/', `http://localhost:${PORT}`);
-    const pathname = url.pathname;
-
     try {
+      const url = new URL(req.url ?? '/', `http://localhost:${PORT}`);
+      const pathname = url.pathname;
+
       if (pathname === '/api/health' && req.method === 'GET') {
         return sendJson(res, 200, { ok: true }, origin);
       }
@@ -188,14 +204,29 @@ export function createApiServer(dataDir = DATA_DIR): http.Server {
 
       if (pathname === '/api/modules' && req.method === 'POST') {
         const body = await readBody(req);
-        const saved = saveModule(dataDir, body as any);
+        const parsed = parseRequestSchema(ModuleSpecSchema, {
+          ...body,
+          lastReviewed:
+            typeof body.lastReviewed === 'string' && body.lastReviewed.trim()
+              ? body.lastReviewed
+              : new Date().toISOString().slice(0, 10),
+        });
+        const saved = saveModule(dataDir, parsed, { overwrite: false });
         return sendJson(res, 201, { module: saved }, origin);
       }
 
       if (pathname.startsWith('/api/modules/') && req.method === 'PUT') {
         const id = decodeURIComponent(pathname.slice('/api/modules/'.length));
         const body = await readBody(req);
-        const saved = saveModule(dataDir, { ...body, id } as any);
+        const parsed = parseRequestSchema(ModuleSpecSchema, {
+          ...body,
+          id,
+          lastReviewed:
+            typeof body.lastReviewed === 'string' && body.lastReviewed.trim()
+              ? body.lastReviewed
+              : new Date().toISOString().slice(0, 10),
+        });
+        const saved = saveModule(dataDir, parsed, { overwrite: true });
         return sendJson(res, 200, { module: saved }, origin);
       }
 
@@ -205,7 +236,8 @@ export function createApiServer(dataDir = DATA_DIR): http.Server {
 
       if (pathname === '/api/rack' && req.method === 'PUT') {
         const body = await readBody(req);
-        return sendJson(res, 200, { rack: saveRack(dataDir, body as any) }, origin);
+        const parsed = parseRequestSchema(RackConfigSchema, body);
+        return sendJson(res, 200, { rack: saveRack(dataDir, parsed) }, origin);
       }
 
       if (pathname === '/api/patches' && req.method === 'GET') {
@@ -214,26 +246,44 @@ export function createApiServer(dataDir = DATA_DIR): http.Server {
 
       if (pathname === '/api/patches' && req.method === 'POST') {
         const body = await readBody(req);
-        const saved = savePatch(dataDir, body as any);
+        const parsed = parseRequestSchema(PatchDocumentSchema, {
+          ...body,
+          updatedAt:
+            typeof body.updatedAt === 'string' && body.updatedAt.trim()
+              ? body.updatedAt
+              : new Date().toISOString(),
+        });
+        const saved = savePatch(dataDir, parsed, { overwrite: false });
         return sendJson(res, 201, { patch: saved }, origin);
       }
 
       if (pathname.startsWith('/api/patches/') && req.method === 'PUT') {
         const id = decodeURIComponent(pathname.slice('/api/patches/'.length));
         const body = await readBody(req);
-        const saved = savePatch(dataDir, { ...body, id } as any);
+        const parsed = parseRequestSchema(PatchDocumentSchema, {
+          ...body,
+          id,
+          updatedAt:
+            typeof body.updatedAt === 'string' && body.updatedAt.trim()
+              ? body.updatedAt
+              : new Date().toISOString(),
+        });
+        const saved = savePatch(dataDir, parsed, { overwrite: true });
         return sendJson(res, 200, { patch: saved }, origin);
       }
 
       if (pathname.startsWith('/api/patches/') && req.method === 'DELETE') {
         const id = decodeURIComponent(pathname.slice('/api/patches/'.length));
-        deletePatch(dataDir, id);
+        const removed = deletePatch(dataDir, id);
+        if (!removed) {
+          return sendJson(res, 404, { error: `Patch no encontrado: "${id}"` }, origin);
+        }
         return sendJson(res, 200, { deleted: id }, origin);
       }
 
       if (pathname === '/api/analyze' && req.method === 'POST') {
         const body = await readBody(req);
-        const patch = PatchDocumentSchema.parse(body);
+        const patch = parseRequestSchema(PatchDocumentSchema, body);
         const rack = loadRack(dataDir);
         const modules = loadModules(dataDir);
         return sendJson(res, 200, { patch: analyzePatch(patch, rack, modules) }, origin);
@@ -241,7 +291,7 @@ export function createApiServer(dataDir = DATA_DIR): http.Server {
 
       if (pathname === '/api/design' && req.method === 'POST') {
         const body = await readBody(req);
-        const parsed = DesignPayloadSchema.parse(body);
+        const parsed = parseRequestSchema(DesignPayloadSchema, body);
         const rack = loadRack(dataDir);
         const modules = loadModules(dataDir);
         const patch = designer.design({ ...parsed, rack, modules });
@@ -250,7 +300,7 @@ export function createApiServer(dataDir = DATA_DIR): http.Server {
 
       if (pathname === '/api/adapt' && req.method === 'POST') {
         const body = await readBody(req);
-        const parsed = AdaptPayloadSchema.parse(body);
+        const parsed = parseRequestSchema(AdaptPayloadSchema, body);
         const rack = loadRack(dataDir);
         const modules = loadModules(dataDir);
         const result = adaptPatch(parsed.patch, { action: parsed.action, rack, modules });
@@ -259,7 +309,7 @@ export function createApiServer(dataDir = DATA_DIR): http.Server {
 
       if (pathname === '/api/export' && req.method === 'POST') {
         const body = await readBody(req);
-        const patch = PatchDocumentSchema.parse(body);
+        const patch = parseRequestSchema(PatchDocumentSchema, body);
         const rack = loadRack(dataDir);
         const modules = loadModules(dataDir);
         const analyzed = analyzePatch(patch, rack, modules);
@@ -279,13 +329,13 @@ export function createApiServer(dataDir = DATA_DIR): http.Server {
       if (err instanceof HttpError) {
         return sendJson(res, err.status, { error: err.message }, origin);
       }
-      if (err instanceof ZodError) {
-        const details = err.issues
-          .map((i) => `${i.path.join('.') || 'body'}: ${i.message}`)
-          .join('; ');
-        return sendJson(res, 400, { error: `Datos de entrada inválidos: ${details}` }, origin);
+      if (err instanceof StorageConflictError) {
+        return sendJson(res, 409, { error: err.message }, origin);
       }
-      if (err instanceof URIError) {
+      if (
+        err instanceof URIError ||
+        (err instanceof TypeError && (err as NodeJS.ErrnoException).code === 'ERR_INVALID_URL')
+      ) {
         return sendJson(res, 400, { error: 'Solicitud mal formada.' }, origin);
       }
       if (
