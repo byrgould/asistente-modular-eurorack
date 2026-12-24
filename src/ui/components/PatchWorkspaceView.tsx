@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -29,7 +29,32 @@ import { analyzePatch } from '../../core/analyzer';
 import { DESIGN_PRESETS, type DesignPresetId } from '../../core/designer';
 import type { AdaptationAction } from '../../core/adapter';
 import { api } from '../api';
-import { PatchDiagram } from './PatchDiagram';
+
+const PatchDiagram = React.lazy(() =>
+  import('./PatchDiagram').then((m) => ({ default: m.PatchDiagram })),
+);
+
+function toPatchDocument(patch: PatchDocument): PatchDocument {
+  return {
+    schemaVersion: patch.schemaVersion,
+    id: patch.id,
+    title: patch.title,
+    createdAt: patch.createdAt,
+    updatedAt: patch.updatedAt,
+    tags: patch.tags,
+    goal: patch.goal,
+    personalNotes: patch.personalNotes,
+    activeInstanceIds: patch.activeInstanceIds,
+    connections: patch.connections,
+    controlStates: patch.controlStates,
+  };
+}
+
+function jackDirectionShortLabel(jack: JackSpec): string {
+  if (jack.direction === 'output') return 'Salida';
+  if (jack.direction === 'input') return 'Entrada';
+  return jack.polarity === 'passive' ? 'Pasivo' : 'Bidireccional';
+}
 
 interface PatchWorkspaceViewProps {
   rack: RackConfig;
@@ -37,6 +62,7 @@ interface PatchWorkspaceViewProps {
   initialPatch?: AnalyzedPatch | null;
   savedPatchIds?: string[];
   theme?: 'dark' | 'light';
+  isVisible?: boolean;
   onPatchSaved: (saved: AnalyzedPatch) => void;
   onClearWorkspace?: () => void;
 }
@@ -138,7 +164,7 @@ const CableEditor: React.FC<CableEditorProps> = ({
           >
             {fromJacks.map((j) => (
               <option key={j.id} value={j.id}>
-                {j.label} ({j.direction === 'output' ? 'Salida' : j.direction === 'input' ? 'Entrada' : 'Pasivo'})
+                {j.label} ({jackDirectionShortLabel(j)})
               </option>
             ))}
           </select>
@@ -164,7 +190,7 @@ const CableEditor: React.FC<CableEditorProps> = ({
           >
             {toJacks.map((j) => (
               <option key={j.id} value={j.id}>
-                {j.label} ({j.direction === 'input' ? 'Entrada' : j.direction === 'output' ? 'Salida' : 'Pasivo'})
+                {j.label} ({jackDirectionShortLabel(j)})
               </option>
             ))}
           </select>
@@ -340,6 +366,7 @@ export const PatchWorkspaceView: React.FC<PatchWorkspaceViewProps> = ({
   initialPatch,
   savedPatchIds = [],
   theme = 'dark',
+  isVisible = true,
   onPatchSaved,
   onClearWorkspace,
 }) => {
@@ -347,7 +374,9 @@ export const PatchWorkspaceView: React.FC<PatchWorkspaceViewProps> = ({
   const rackMap = useMemo(() => new Map(rack.instances.map((i) => [i.instanceId, i])), [rack]);
   const activeInstances = useMemo(() => rack.instances.filter((i) => i.active), [rack]);
 
-  const [doc, setDoc] = useState<PatchDocument>(() => initialPatch ?? EMPTY_DOC(rack));
+  const [doc, setDoc] = useState<PatchDocument>(() =>
+    initialPatch ? toPatchDocument(initialPatch) : EMPTY_DOC(rack),
+  );
   const [tagsText, setTagsText] = useState(() => (initialPatch?.tags ?? []).join(', '));
   const [activeTab, setActiveTab] = useState<'connections' | 'diagram' | 'explanation' | 'design'>('connections');
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
@@ -412,15 +441,23 @@ export const PatchWorkspaceView: React.FC<PatchWorkspaceViewProps> = ({
   const toJacks = getJacksForInstance(toInstance);
   const ctrlList = getControlsForInstance(ctrlInstance);
 
+  const effectiveFromJack = fromJacks.some((j) => j.id === fromJack)
+    ? fromJack
+    : (fromJacks[0]?.id ?? '');
+  const effectiveToJack = toJacks.some((j) => j.id === toJack)
+    ? toJack
+    : (toJacks[0]?.id ?? '');
+  const effectiveCtrlId = ctrlList.some((c) => c.id === ctrlId)
+    ? ctrlId
+    : (ctrlList[0]?.id ?? '');
+
   const addConnection = () => {
-    const resolvedFromJack = fromJack || fromJacks[0]?.id;
-    const resolvedToJack = toJack || toJacks[0]?.id;
-    if (!fromInstance || !toInstance || !resolvedFromJack || !resolvedToJack) return;
+    if (!fromInstance || !toInstance || !effectiveFromJack || !effectiveToJack) return;
 
     const newConn: PatchConnection = {
       id: `conn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      from: { instanceId: fromInstance, jackId: resolvedFromJack },
-      to: { instanceId: toInstance, jackId: resolvedToJack },
+      from: { instanceId: fromInstance, jackId: effectiveFromJack },
+      to: { instanceId: toInstance, jackId: effectiveToJack },
       note: connNote.trim() || undefined,
     };
 
@@ -447,11 +484,10 @@ export const PatchWorkspaceView: React.FC<PatchWorkspaceViewProps> = ({
   };
 
   const addControlState = () => {
-    const resolvedCtrlId = ctrlId || ctrlList[0]?.id;
-    if (!ctrlInstance || !resolvedCtrlId || !ctrlValue.trim()) return;
+    if (!ctrlInstance || !effectiveCtrlId || !ctrlValue.trim()) return;
     const entry: PatchControlState = {
       instanceId: ctrlInstance,
-      controlId: resolvedCtrlId,
+      controlId: effectiveCtrlId,
       value: ctrlValue.trim(),
     };
     setCtrlValue('');
@@ -507,14 +543,15 @@ export const PatchWorkspaceView: React.FC<PatchWorkspaceViewProps> = ({
         id: cleanId,
         title: trimmedTitle,
         tags: parsedTags,
+        activeInstanceIds: isExisting ? doc.activeInstanceIds : activeInstances.map((i) => i.instanceId),
       };
       const res = isExisting ? await api.updatePatch(payload) : await api.savePatch(payload);
-      setDoc(res.patch);
+      setDoc(toPatchDocument(res.patch));
       setTagsText(res.patch.tags.join(', '));
       onPatchSaved(res.patch);
       setStatusBanner(`Patch guardado como "${cleanId}.json" y exportado a "${cleanId}.md" en data/patches/.`);
-    } catch (err: any) {
-      setErrorBanner(err?.message ?? 'No se pudo guardar el patch.');
+    } catch (err: unknown) {
+      setErrorBanner(err instanceof Error ? err.message : 'No se pudo guardar el patch.');
     } finally {
       setBusy(false);
     }
@@ -543,16 +580,17 @@ export const PatchWorkspaceView: React.FC<PatchWorkspaceViewProps> = ({
         id: copyId,
         title: copyTitle,
         tags: parseTags(tagsText),
+        activeInstanceIds: activeInstances.map((i) => i.instanceId),
         createdAt: now,
       });
-      setDoc(res.patch);
+      setDoc(toPatchDocument(res.patch));
       setTagsText(res.patch.tags.join(', '));
       onPatchSaved(res.patch);
       setStatusBanner(
         `Copia nueva guardada como "${copyId}.json" y "${copyId}.md" en data/patches/ (sin sobrescribir el original).`,
       );
-    } catch (err: any) {
-      setErrorBanner(err?.message ?? 'No se pudo guardar la copia.');
+    } catch (err: unknown) {
+      setErrorBanner(err instanceof Error ? err.message : 'No se pudo guardar la copia.');
     } finally {
       setBusy(false);
     }
@@ -569,13 +607,14 @@ export const PatchWorkspaceView: React.FC<PatchWorkspaceViewProps> = ({
         customGoal: customGoal.trim() || undefined,
         activeInstanceIds: activeInstances.map((i) => i.instanceId),
       });
-      setDoc(res.patch);
+      setDoc(toPatchDocument(res.patch));
       setTagsText(res.patch.tags.join(', '));
       setAdaptationNotes([]);
+      onClearWorkspace?.();
       setActiveTab('explanation');
       setStatusBanner('Patch diseñado automáticamente usando los módulos activos de tu rack.');
-    } catch (err: any) {
-      setErrorBanner(err?.message ?? 'No se pudo diseñar el patch.');
+    } catch (err: unknown) {
+      setErrorBanner(err instanceof Error ? err.message : 'No se pudo diseñar el patch.');
     } finally {
       setBusy(false);
     }
@@ -591,12 +630,12 @@ export const PatchWorkspaceView: React.FC<PatchWorkspaceViewProps> = ({
         patch: { ...doc, tags: parseTags(tagsText) },
         action,
       });
-      setDoc(res.patch);
+      setDoc(toPatchDocument(res.patch));
       setTagsText(res.patch.tags.join(', '));
       setAdaptationNotes(res.notes);
       setStatusBanner('Patch adaptado. Revisa las notas de adaptación y guarda si deseas conservar esta versión.');
-    } catch (err: any) {
-      setErrorBanner(err?.message ?? 'No se pudo adaptar el patch.');
+    } catch (err: unknown) {
+      setErrorBanner(err instanceof Error ? err.message : 'No se pudo adaptar el patch.');
     } finally {
       setBusy(false);
     }
@@ -613,8 +652,10 @@ export const PatchWorkspaceView: React.FC<PatchWorkspaceViewProps> = ({
       a.download = `${doc.id || 'patch'}.md`;
       a.click();
       URL.revokeObjectURL(url);
-    } catch (err: any) {
-      setErrorBanner(err?.message ?? 'No se pudo exportar el archivo Markdown.');
+    } catch (err: unknown) {
+      setErrorBanner(
+        err instanceof Error ? err.message : 'No se pudo exportar el archivo Markdown.',
+      );
     }
   };
 
@@ -750,10 +791,10 @@ export const PatchWorkspaceView: React.FC<PatchWorkspaceViewProps> = ({
               connections={doc.connections}
               orderedConnections={analyzed?.verification.orderedConnections}
               fromInstance={fromInstance}
-              fromJack={fromJack}
+              fromJack={effectiveFromJack}
               fromJacks={fromJacks}
               toInstance={toInstance}
-              toJack={toJack}
+              toJack={effectiveToJack}
               toJacks={toJacks}
               connNote={connNote}
               onFromInstanceChange={(instanceId) => {
@@ -779,7 +820,7 @@ export const PatchWorkspaceView: React.FC<PatchWorkspaceViewProps> = ({
               rackMap={rackMap}
               controlStates={doc.controlStates}
               ctrlInstance={ctrlInstance}
-              ctrlId={ctrlId}
+              ctrlId={effectiveCtrlId}
               ctrlList={ctrlList}
               ctrlValue={ctrlValue}
               onCtrlInstanceChange={(instanceId) => {
@@ -796,10 +837,18 @@ export const PatchWorkspaceView: React.FC<PatchWorkspaceViewProps> = ({
       )}
 
       {/* TAB 2: Interactive Diagram */}
-      {activeTab === 'diagram' && (
+      {activeTab === 'diagram' && isVisible && (
         <div className="space-y-3">
           {analyzed ? (
-            <PatchDiagram patch={analyzed} rack={rack} modules={modulesMap} theme={theme} />
+            <Suspense
+              fallback={
+                <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-8 text-center text-sm text-slate-400">
+                  Cargando diagrama interactivo...
+                </div>
+              }
+            >
+              <PatchDiagram patch={analyzed} rack={rack} modules={modulesMap} theme={theme} />
+            </Suspense>
           ) : (
             <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-8 text-center text-sm text-slate-400">
               Agrega conexiones en la pestaña 1 o diseña un patch en la pestaña 4 para generar el diagrama visual.
@@ -952,7 +1001,8 @@ export const PatchWorkspaceView: React.FC<PatchWorkspaceViewProps> = ({
 
             <button
               onClick={handleDesign}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-sky-600 hover:bg-sky-500 py-2.5 text-sm font-medium text-white cursor-pointer"
+              disabled={busy}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-50 py-2.5 text-sm font-medium text-white cursor-pointer"
             >
               <Sparkles className="w-4 h-4" /> Generar patch con mi rack activo
             </button>
@@ -972,7 +1022,7 @@ export const PatchWorkspaceView: React.FC<PatchWorkspaceViewProps> = ({
             <div className="space-y-2.5">
               <button
                 onClick={() => handleAdapt('add-stereo-filter-qpas')}
-                disabled={doc.connections.length === 0}
+                disabled={busy || doc.connections.length === 0}
                 className="w-full text-left rounded-xl border border-slate-800 bg-slate-950/70 hover:border-amber-500/60 disabled:opacity-40 p-3 cursor-pointer"
               >
                 <div className="text-sm font-medium text-slate-100">Pasar voces por filtro estéreo Make Noise QPAS</div>
@@ -983,7 +1033,7 @@ export const PatchWorkspaceView: React.FC<PatchWorkspaceViewProps> = ({
 
               <button
                 onClick={() => handleAdapt('swap-a141-4-for-mother32-eg')}
-                disabled={doc.connections.length === 0}
+                disabled={busy || doc.connections.length === 0}
                 className="w-full text-left rounded-xl border border-slate-800 bg-slate-950/70 hover:border-amber-500/60 disabled:opacity-40 p-3 cursor-pointer"
               >
                 <div className="text-sm font-medium text-slate-100">Sustituir Doepfer A-141-4 por envolventes internas de Mother-32</div>
@@ -994,7 +1044,7 @@ export const PatchWorkspaceView: React.FC<PatchWorkspaceViewProps> = ({
 
               <button
                 onClick={() => handleAdapt('swap-vco-mod-for-1voct-sum')}
-                disabled={doc.connections.length === 0}
+                disabled={busy || doc.connections.length === 0}
                 className="w-full text-left rounded-xl border border-slate-800 bg-slate-950/70 hover:border-amber-500/60 disabled:opacity-40 p-3 cursor-pointer"
               >
                 <div className="text-sm font-medium text-slate-100">Mover vibrato de VCO MOD a suma directa 1V/Oct (A-185-2 + Maths)</div>
@@ -1005,7 +1055,7 @@ export const PatchWorkspaceView: React.FC<PatchWorkspaceViewProps> = ({
 
               <button
                 onClick={() => handleAdapt('remove-inactive-modules')}
-                disabled={doc.connections.length === 0}
+                disabled={busy || doc.connections.length === 0}
                 className="w-full text-left rounded-xl border border-slate-800 bg-slate-950/70 hover:border-amber-500/60 disabled:opacity-40 p-3 cursor-pointer"
               >
                 <div className="text-sm font-medium text-slate-100">Limpiar módulos desactivados en el rack</div>

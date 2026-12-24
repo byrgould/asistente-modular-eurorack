@@ -143,6 +143,7 @@ export function App() {
             initialPatch={workspacePatch}
             savedPatchIds={patches.map((p) => p.id)}
             theme={theme}
+            isVisible={section === 'workspace'}
             onPatchSaved={(saved) => {
               setPatches((prev) => [saved, ...prev.filter((p) => p.id !== saved.id)]);
               setWorkspacePatch(saved);
