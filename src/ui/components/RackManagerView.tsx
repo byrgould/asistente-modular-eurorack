@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { ArrowDown, ArrowUp, Plus, Power, Save } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { ArrowDown, ArrowUp, Plus, Power, Save, Trash2 } from 'lucide-react';
 import type { ModuleSpec, RackConfig, RackInstance } from '../../core/types';
 
 interface RackManagerViewProps {
@@ -8,23 +8,63 @@ interface RackManagerViewProps {
   onSaveRack: (rack: RackConfig) => Promise<void>;
 }
 
+function nextUniqueInstanceId(moduleId: string, existingIds: Set<string>, count: number): string {
+  const stamp = Date.now().toString().slice(-3);
+  let candidate = `${moduleId}-${count}-${stamp}`;
+  let suffix = 2;
+  while (existingIds.has(candidate)) {
+    candidate = `${moduleId}-${count}-${stamp}-${suffix}`;
+    suffix++;
+  }
+  return candidate;
+}
+
 export const RackManagerView: React.FC<RackManagerViewProps> = ({ rack, modules, onSaveRack }) => {
   const [draft, setDraft] = useState<RackConfig>(rack);
   const [newModuleId, setNewModuleId] = useState(modules[0]?.id ?? '');
   const [newAlias, setNewAlias] = useState('');
+  const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const persist = async (next: RackConfig, msg: string) => {
+  useEffect(() => {
+    setDraft(rack);
+  }, [rack]);
+
+  const persist = async (
+    next: RackConfig,
+    msg: string,
+    revertOnError = false,
+  ): Promise<boolean> => {
+    if (saving) return false;
     setErrorMsg(null);
     setMessage(null);
-    setDraft(next);
+
+    const normalized: RackConfig = {
+      ...next,
+      instances: next.instances.map((i) => ({
+        ...i,
+        alias: i.alias.trim(),
+        roleNote: i.roleNote?.trim() || undefined,
+      })),
+    };
+    if (normalized.instances.some((i) => !i.alias)) {
+      setErrorMsg('Todos los módulos del rack deben tener un nombre o alias.');
+      return false;
+    }
+
+    setSaving(true);
+    setDraft(normalized);
     try {
-      await onSaveRack(next);
+      await onSaveRack(normalized);
       setMessage(msg);
-    } catch (err: any) {
-      setDraft(rack);
-      setErrorMsg(err?.message ?? 'No se pudo guardar el rack.');
+      return true;
+    } catch (err: unknown) {
+      if (revertOnError) setDraft(rack);
+      setErrorMsg(err instanceof Error ? err.message : 'No se pudo guardar el rack.');
+      return false;
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -35,7 +75,7 @@ export const RackManagerView: React.FC<RackManagerViewProps> = ({ rack, modules,
         i.instanceId === instanceId ? { ...i, active: !i.active } : i,
       ),
     };
-    await persist(next, 'Estado del módulo actualizado.');
+    await persist(next, 'Estado del módulo actualizado.', true);
   };
 
   const moveInstance = async (idx: number, dir: -1 | 1) => {
@@ -45,7 +85,21 @@ export const RackManagerView: React.FC<RackManagerViewProps> = ({ rack, modules,
     const [moved] = arr.splice(idx, 1);
     arr.splice(target, 0, moved);
     const reindexed = arr.map((item, i) => ({ ...item, order: i + 1 }));
-    await persist({ ...draft, instances: reindexed }, 'Orden del rack guardado.');
+    await persist({ ...draft, instances: reindexed }, 'Orden del rack guardado.', true);
+  };
+
+  const removeInstance = async (inst: RackInstance) => {
+    if (
+      !window.confirm(
+        `¿Quitar "${inst.alias}" del rack? Las conexiones de patches guardados que usen esta instancia mostrarán un aviso.`,
+      )
+    ) {
+      return;
+    }
+    const reindexed = draft.instances
+      .filter((i) => i.instanceId !== inst.instanceId)
+      .map((item, i) => ({ ...item, order: i + 1 }));
+    await persist({ ...draft, instances: reindexed }, `Se quitó "${inst.alias}" del rack.`, true);
   };
 
   const updateField = (instanceId: string, field: keyof RackInstance, val: string) => {
@@ -58,21 +112,23 @@ export const RackManagerView: React.FC<RackManagerViewProps> = ({ rack, modules,
   };
 
   const addInstance = async () => {
-    if (!newModuleId) return;
+    if (!newModuleId || saving) return;
     const count = draft.instances.filter((i) => i.moduleId === newModuleId).length + 1;
     const mod = modules.find((m) => m.id === newModuleId);
+    const existingIds = new Set(draft.instances.map((i) => i.instanceId));
     const inst: RackInstance = {
-      instanceId: `${newModuleId}-${count}-${Date.now().toString().slice(-3)}`,
+      instanceId: nextUniqueInstanceId(newModuleId, existingIds, count),
       moduleId: newModuleId,
       alias: newAlias.trim() || `${mod?.name ?? newModuleId} #${count}`,
       active: true,
       order: draft.instances.length + 1,
     };
-    setNewAlias('');
-    await persist(
+    const ok = await persist(
       { ...draft, instances: [...draft.instances, inst] },
       `Añadida nueva instancia: ${inst.alias}`,
+      true,
     );
+    if (ok) setNewAlias('');
   };
 
   const activeCount = draft.instances.filter((i) => i.active).length;
@@ -87,8 +143,9 @@ export const RackManagerView: React.FC<RackManagerViewProps> = ({ rack, modules,
           </p>
         </div>
         <button
-          onClick={() => persist(draft, 'Nombres y notas del rack guardados en data/rack.json.')}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3.5 py-2 text-xs font-medium text-white cursor-pointer"
+          onClick={() => persist(draft, 'Nombres y notas del rack guardados en data/rack.json.', false)}
+          disabled={saving}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-3.5 py-2 text-xs font-medium text-white cursor-pointer"
         >
           <Save className="w-4 h-4" /> Guardar cambios
         </button>
@@ -133,7 +190,8 @@ export const RackManagerView: React.FC<RackManagerViewProps> = ({ rack, modules,
         </label>
         <button
           onClick={addInstance}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 px-4 py-2 text-xs font-medium text-white cursor-pointer"
+          disabled={saving}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-50 px-4 py-2 text-xs font-medium text-white cursor-pointer"
         >
           <Plus className="w-4 h-4" /> Añadir al rack
         </button>
@@ -158,7 +216,7 @@ export const RackManagerView: React.FC<RackManagerViewProps> = ({ rack, modules,
                 <div className="flex items-center gap-1">
                   <button
                     onClick={() => moveInstance(idx, -1)}
-                    disabled={idx === 0}
+                    disabled={saving || idx === 0}
                     title="Subir"
                     className="p-1 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-30 cursor-pointer"
                   >
@@ -166,7 +224,7 @@ export const RackManagerView: React.FC<RackManagerViewProps> = ({ rack, modules,
                   </button>
                   <button
                     onClick={() => moveInstance(idx, 1)}
-                    disabled={idx === draft.instances.length - 1}
+                    disabled={saving || idx === draft.instances.length - 1}
                     title="Bajar"
                     className="p-1 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-30 cursor-pointer"
                   >
@@ -174,13 +232,23 @@ export const RackManagerView: React.FC<RackManagerViewProps> = ({ rack, modules,
                   </button>
                   <button
                     onClick={() => toggleActive(inst.instanceId)}
-                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium cursor-pointer ${
+                    disabled={saving}
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium disabled:opacity-50 cursor-pointer ${
                       inst.active
                         ? 'bg-emerald-950 text-emerald-300 border border-emerald-700'
                         : 'bg-slate-800 text-slate-400 border border-slate-700'
                     }`}
                   >
                     <Power className="w-3 h-3" /> {inst.active ? 'Activo' : 'Inactivo'}
+                  </button>
+                  <button
+                    onClick={() => removeInstance(inst)}
+                    disabled={saving}
+                    aria-label="Quitar instancia"
+                    title="Quitar del rack"
+                    className="p-1 rounded bg-slate-800 hover:bg-rose-900/50 text-slate-400 hover:text-rose-300 disabled:opacity-30 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
                   </button>
                 </div>
               </div>
