@@ -40,6 +40,41 @@ const SIGNAL_TO_STAGE: Record<SignalType, OrderedConnection['stage']> = {
   utility: 'utility',
 };
 
+const LFO_POLARITY_TIPS: Record<
+  string,
+  {
+    code: string;
+    jackMatch: (jackId: string) => boolean;
+    requireCvMod?: boolean;
+    title: string;
+    detail: string;
+  }
+> = {
+  'make-noise-multimod': {
+    code: 'LFO_POLARITY_CHECK_MULTIMOD',
+    jackMatch: (id) => id.startsWith('out-'),
+    title: 'verifica polaridad y rango del LFO interno',
+    detail:
+      'Según el manual de Make Noise MultiMod (Appendix C, firmware ≥ 0.7.1), cuando Signal IN está vacío puedes alternar el rango/polaridad del LFO interno manteniendo RESET + pulsando SHAPE: Verde (0–10V unipolar), Púrpura (±5V bipolar) o Azul (0–5V unipolar). Si conectas señal externa en Signal IN, las salidas heredan la polaridad y el offset de esa fuente.',
+  },
+  'doepfer-a-147-2': {
+    code: 'LFO_POLARITY_CHECK_A147_2',
+    jackMatch: (id) => ['tri-out', 'sine-out', 'saw-out', 'rect-out', 'vca-out'].includes(id),
+    title: 'verifica si la salida LFO es bipolar o unipolar positiva',
+    detail:
+      'En el Doepfer A-147-2, Triangle, Sine y Rectangle son bipolares (~-4V a +4V), excepto Sawtooth que es unipolar positiva (~0V a +8V). Si sales por VCA Out, confirma si lo que entra a VCA In fue desplazado a unipolar o sigue bipolar.',
+  },
+  'make-noise-maths': {
+    code: 'LFO_POLARITY_CHECK_MATHS',
+    jackMatch: (id) =>
+      /^ch[1-4]-(var|unity)$/.test(id) || ['sum-out', 'inv-sum-out', 'or-out'].includes(id),
+    requireCvMod: true,
+    title: 'verifica polaridad, offset y si usas Unity o Variable Output',
+    detail:
+      'En Make Noise Maths, las salidas CH. 1 / CH. 4 Unity Signal Outputs entregan 0–8V unipolar positivo en Cycle (sin pasar por el atenuvertidor ni desconectar el bus SUM/OR), mientras que las CH. 1–4 Variable Outputs (±10V) dependen del atenuvertidor (pueden atenuar o invertir a negativo), de los offsets en CH. 2 (±10V) y CH. 3 (±5V) y de SUM / INV SUM. Revisa los LEDs (+ verde / - rojo) y la polaridad que necesita tu destino.',
+  },
+};
+
 function resolveEndpoint(
   instanceId: string,
   jackId: string,
@@ -355,41 +390,19 @@ export function analyzePatch(
 
   // LFO / modulation polarity & offset verification reminders per source module
   const warnedLfoSources = new Set<string>();
-  const LFO_POLARITY_TIPS: Record<
-    string,
-    { code: string; jackMatch: (jackId: string) => boolean; title: string; detail: string }
-  > = {
-    'make-noise-multimod': {
-      code: 'LFO_POLARITY_CHECK_MULTIMOD',
-      jackMatch: (id) => id.startsWith('out-'),
-      title: 'verifica polaridad y rango del LFO interno',
-      detail:
-        'Según el manual de Make Noise MultiMod (Appendix C, firmware ≥ 0.7.1), cuando Signal IN está vacío puedes alternar el rango/polaridad del LFO interno manteniendo RESET + pulsando SHAPE: Verde (0–10V unipolar), Púrpura (±5V bipolar) o Azul (0–5V unipolar). Si conectas señal externa en Signal IN, las salidas heredan la polaridad y el offset de esa fuente.',
-    },
-    'doepfer-a-147-2': {
-      code: 'LFO_POLARITY_CHECK_A147_2',
-      jackMatch: (id) => ['tri-out', 'sine-out', 'saw-out', 'rect-out', 'vca-out'].includes(id),
-      title: 'verifica si la salida LFO es bipolar o unipolar positiva',
-      detail:
-        'En el Doepfer A-147-2, Triangle, Sine y Rectangle son bipolares (~-4V a +4V), excepto Sawtooth que es unipolar positiva (~0V a +8V). Si sales por VCA Out, confirma si lo que entra a VCA In fue desplazado a unipolar o sigue bipolar.',
-    },
-    'make-noise-maths': {
-      code: 'LFO_POLARITY_CHECK_MATHS',
-      jackMatch: (id) =>
-        /^ch[1-4]-(var|unity)$/.test(id) || ['sum-out', 'inv-sum-out', 'or-out'].includes(id),
-      title: 'verifica polaridad, offset y si usas Unity o Variable Output',
-      detail:
-        'En Make Noise Maths, las salidas CH. 1 / CH. 4 Unity Signal Outputs entregan 0–8V unipolar positivo en Cycle (sin pasar por el atenuvertidor ni desconectar el bus SUM/OR), mientras que las CH. 1–4 Variable Outputs (±10V) dependen del atenuvertidor (pueden atenuar o invertir a negativo), de los offsets en CH. 2 (±10V) y CH. 3 (±5V) y de SUM / INV SUM. Revisa los LEDs (+ verde / - rojo) y la polaridad que necesita tu destino.',
-    },
-  };
 
   for (const oc of orderedConnections) {
     const srcInst = rackMap.get(oc.from.instanceId);
     const srcMod = srcInst ? modules.get(srcInst.moduleId) : undefined;
-    if (!srcInst || !srcMod) continue;
+    const srcJack = srcMod?.jacks.find((j) => j.id === oc.from.jackId);
+    if (!srcInst || !srcMod || !srcJack || srcJack.direction !== 'output') continue;
 
     const rule = LFO_POLARITY_TIPS[srcMod.id];
-    if (rule && rule.jackMatch(oc.from.jackId)) {
+    if (
+      rule &&
+      rule.jackMatch(oc.from.jackId) &&
+      (!rule.requireCvMod || oc.inferredSignalType === 'cv-mod')
+    ) {
       if (warnedLfoSources.has(srcInst.instanceId)) continue;
       warnedLfoSources.add(srcInst.instanceId);
       advisories.push({
@@ -408,8 +421,8 @@ export function analyzePatch(
       !warnedLfoSources.has(srcInst.instanceId) &&
       (oc.from.jackId.includes('lfo') ||
         oc.from.jackId === 'midi-b-cv' ||
-        srcMod.id === 'make-noise-multiwave' ||
-        srcMod.id === 'make-noise-polimaths')
+        (srcMod.id === 'make-noise-0-coast' && oc.from.jackId === 'slope-out') ||
+        (srcMod.id === 'make-noise-polimaths' && oc.from.jackId.startsWith('out-')))
     ) {
       warnedLfoSources.add(srcInst.instanceId);
       advisories.push({

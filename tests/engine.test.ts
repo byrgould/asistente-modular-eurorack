@@ -883,4 +883,175 @@ describe('Eurorack Core Engine (TDD)', () => {
       ),
     ).toBe(true);
   });
+
+  it('refines LFO polarity advisories across 0-Coast, MultiWAVE, PoliMATHS, Maths, and input-to-input cables', () => {
+    const baseDoc = {
+      schemaVersion: 1 as const,
+      id: 'lfo-polarity-refinements',
+      title: 'LFO Polarity Refinements',
+      createdAt: '2026-12-24T00:00:00.000Z',
+      updatedAt: '2026-12-24T00:00:00.000Z',
+      tags: [],
+      goal: '',
+      personalNotes: '',
+      activeInstanceIds: [
+        '0-coast-1',
+        'multiwave-1',
+        'polimaths-1',
+        'maths-1',
+        'mother-32-1',
+        'a-147-2-1',
+        'arp-odyssey-1',
+        'a-180-2-1',
+      ],
+      controlStates: [],
+    };
+
+    const analyzed = analyzePatch(
+      {
+        ...baseDoc,
+        connections: [
+          {
+            id: '0c-midib',
+            from: { instanceId: '0-coast-1', jackId: 'midi-b-cv' },
+            to: { instanceId: 'mother-32-1', jackId: 'vcf-cutoff' },
+          },
+          {
+            id: 'mw-index',
+            from: { instanceId: 'multiwave-1', jackId: 'ch-index-out' },
+            to: { instanceId: 'polimaths-1', jackId: 'span-cv' },
+          },
+          {
+            id: 'pm-index',
+            from: { instanceId: 'polimaths-1', jackId: 'ch-index-out' },
+            to: { instanceId: 'mother-32-1', jackId: 'vcf-res' },
+          },
+          {
+            id: 'i2i-lfo',
+            from: { instanceId: 'mother-32-1', jackId: 'lfo-rate' },
+            to: { instanceId: 'a-147-2-1', jackId: 'lfo-cv' },
+          },
+          {
+            id: 'maths-pitch-sum',
+            from: { instanceId: 'maths-1', jackId: 'sum-out' },
+            to: { instanceId: 'mother-32-1', jackId: 'vco-1v-oct' },
+          },
+          {
+            id: 'arp-to-passive',
+            from: { instanceId: 'arp-odyssey-1', jackId: 'cv-out' },
+            to: { instanceId: 'a-180-2-1', jackId: 'grp1-1' },
+          },
+        ],
+      },
+      rack,
+      modulesMap,
+    );
+
+    const midiB = analyzed.verification.orderedConnections.find((c) => c.id === '0c-midib')!;
+    expect(midiB.inferredSignalType).toBe('cv-mod');
+    expect(
+      analyzed.verification.advisories.some(
+        (a) => a.code === 'LFO_POLARITY_CHECK_GENERIC' && a.instanceId === '0-coast-1',
+      ),
+    ).toBe(true);
+    expect(
+      analyzed.verification.advisories.some(
+        (a) => a.code === 'LFO_POLARITY_CHECK_GENERIC' && a.instanceId === 'multiwave-1',
+      ),
+    ).toBe(false);
+    expect(
+      analyzed.verification.advisories.some(
+        (a) => a.code === 'LFO_POLARITY_CHECK_GENERIC' && a.instanceId === 'polimaths-1',
+      ),
+    ).toBe(false);
+    expect(
+      analyzed.verification.advisories.some(
+        (a) => a.code === 'INPUT_TO_INPUT' && a.connectionId === 'i2i-lfo',
+      ),
+    ).toBe(true);
+    expect(
+      analyzed.verification.advisories.some(
+        (a) => a.code === 'LFO_POLARITY_CHECK_GENERIC' && a.instanceId === 'mother-32-1',
+      ),
+    ).toBe(false);
+    expect(
+      analyzed.verification.advisories.some(
+        (a) => a.code === 'LFO_POLARITY_CHECK_MATHS' && a.instanceId === 'maths-1',
+      ),
+    ).toBe(false);
+    expect(
+      analyzed.verification.advisories.some(
+        (a) => a.code === 'PASSIVE_MULT_CRITICAL_SIGNAL' && a.connectionId === 'arp-to-passive',
+      ),
+    ).toBe(true);
+
+    const slopeAndMathsAndPoli = analyzePatch(
+      {
+        ...baseDoc,
+        connections: [
+          {
+            id: '0c-slope',
+            from: { instanceId: '0-coast-1', jackId: 'slope-out' },
+            to: { instanceId: 'mother-32-1', jackId: 'vcf-cutoff' },
+          },
+          {
+            id: 'pm-out1',
+            from: { instanceId: 'polimaths-1', jackId: 'out-1' },
+            to: { instanceId: 'mother-32-1', jackId: 'vca-cv' },
+          },
+          {
+            id: 'maths-mod',
+            from: { instanceId: 'maths-1', jackId: 'ch1-var' },
+            to: { instanceId: 'mother-32-1', jackId: 'vcf-cutoff' },
+          },
+        ],
+      },
+      rack,
+      modulesMap,
+    );
+    expect(
+      slopeAndMathsAndPoli.verification.advisories.some(
+        (a) => a.code === 'LFO_POLARITY_CHECK_GENERIC' && a.instanceId === '0-coast-1',
+      ),
+    ).toBe(true);
+    expect(
+      slopeAndMathsAndPoli.verification.advisories.some(
+        (a) => a.code === 'LFO_POLARITY_CHECK_GENERIC' && a.instanceId === 'polimaths-1',
+      ),
+    ).toBe(true);
+    expect(
+      slopeAndMathsAndPoli.verification.advisories.some(
+        (a) => a.code === 'LFO_POLARITY_CHECK_MATHS' && a.instanceId === 'maths-1',
+      ),
+    ).toBe(true);
+
+    // remove-inactive-modules regression test
+    const rackWithInactive = structuredClone(rack);
+    rackWithInactive.instances.find((i) => i.instanceId === '0-coast-1')!.active = false;
+    const cleaned = adaptPatch(
+      {
+        ...baseDoc,
+        connections: [
+          {
+            id: 'keep-me',
+            from: { instanceId: 'arp-odyssey-1', jackId: 'cv-out' },
+            to: { instanceId: 'mother-32-1', jackId: 'vco-1v-oct' },
+          },
+          {
+            id: 'drop-me',
+            from: { instanceId: '0-coast-1', jackId: 'slope-out' },
+            to: { instanceId: 'mother-32-1', jackId: 'vcf-cutoff' },
+          },
+        ],
+        controlStates: [
+          { instanceId: '0-coast-1', controlId: 'slope-cycle', value: 'ON' },
+          { instanceId: 'mother-32-1', controlId: 'vca-mode', value: 'EG' },
+        ],
+      },
+      { action: 'remove-inactive-modules', rack: rackWithInactive, modules: modulesMap },
+    );
+    expect(cleaned.patch.connections.map((c) => c.id)).toEqual(['keep-me']);
+    expect(cleaned.patch.controlStates.map((cs) => cs.instanceId)).toEqual(['mother-32-1']);
+    expect(cleaned.patch.activeInstanceIds).not.toContain('0-coast-1');
+  });
 });
