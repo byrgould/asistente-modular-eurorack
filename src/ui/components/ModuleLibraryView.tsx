@@ -35,11 +35,28 @@ interface ModuleLibraryViewProps {
   onCreateModule: (spec: ModuleSpec) => Promise<void>;
 }
 
-const DIRECTION_BADGE: Record<JackSpec['direction'], { text: string; cls: string }> = {
-  input: { text: 'Entrada', cls: 'bg-emerald-950 text-emerald-300 border-emerald-800' },
-  output: { text: 'Salida', cls: 'bg-amber-950 text-amber-300 border-amber-800' },
-  bidirectional: { text: 'Pasivo I/O', cls: 'bg-slate-800 text-slate-300 border-slate-600' },
-};
+const CONTROL_TYPE_OPTIONS: Array<{ value: ControlSpec['type']; label: string }> = [
+  { value: 'knob', label: 'Perilla' },
+  { value: 'attenuverter', label: 'Atenuvertidor' },
+  { value: 'switch', label: 'Switch' },
+  { value: 'button', label: 'Botón' },
+  { value: 'jumper', label: 'Jumper' },
+  { value: 'menu', label: 'Menú' },
+  { value: 'touchplate', label: 'Touchplate' },
+];
+
+function getJackDirectionBadge(jack: JackSpec): { text: string; cls: string } {
+  if (jack.direction === 'input') {
+    return { text: 'Entrada', cls: 'bg-emerald-950 text-emerald-300 border-emerald-800' };
+  }
+  if (jack.direction === 'output') {
+    return { text: 'Salida', cls: 'bg-amber-950 text-amber-300 border-amber-800' };
+  }
+  return {
+    text: jack.polarity === 'passive' ? 'Pasivo I/O' : 'Bidireccional',
+    cls: 'bg-slate-800 text-slate-300 border-slate-600',
+  };
+}
 
 export const ModuleLibraryView: React.FC<ModuleLibraryViewProps> = ({
   modules,
@@ -54,6 +71,7 @@ export const ModuleLibraryView: React.FC<ModuleLibraryViewProps> = ({
   const [isCreating, setIsCreating] = useState(false);
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const manufacturers = useMemo(
     () => ['ALL', ...Array.from(new Set(modules.map((m) => m.manufacturer)))],
@@ -78,6 +96,8 @@ export const ModuleLibraryView: React.FC<ModuleLibraryViewProps> = ({
   );
 
   const startNewModule = () => {
+    setStatusMsg(null);
+    setErrorMsg(null);
     setIsCreating(true);
     setNotesText('');
     setEditing({
@@ -118,15 +138,58 @@ export const ModuleLibraryView: React.FC<ModuleLibraryViewProps> = ({
 
   const handleSaveEdit = async () => {
     if (!editing || saving) return;
-    setSaving(true);
     setStatusMsg(null);
+    setErrorMsg(null);
+
     const prepared: ModuleSpec = {
       ...editing,
+      id: editing.id.trim(),
+      name: editing.name.trim(),
+      manufacturer: editing.manufacturer.trim(),
+      category: editing.category.trim(),
+      summary: editing.summary.trim(),
+      roleInSystem: editing.roleInSystem.trim(),
+      jacks: editing.jacks.map((j) => ({
+        ...j,
+        label: j.label.trim(),
+        description: j.description.trim(),
+      })),
+      controls: editing.controls.map((c) => ({
+        ...c,
+        label: c.label.trim(),
+        description: c.description.trim(),
+      })),
       practicalNotes: notesText
         .split('\n')
         .map((l) => l.trim())
         .filter(Boolean),
     };
+
+    if (
+      !prepared.id ||
+      !prepared.name ||
+      !prepared.manufacturer ||
+      !prepared.category ||
+      !prepared.summary ||
+      !prepared.roleInSystem
+    ) {
+      setErrorMsg('Completa ID, nombre, fabricante, categoría, descripción general y rol en el sistema.');
+      return;
+    }
+    if (prepared.jacks.some((j) => !j.label || !j.description)) {
+      setErrorMsg('Cada jack debe tener nombre y descripción.');
+      return;
+    }
+    if (prepared.controls.some((c) => !c.label || !c.description)) {
+      setErrorMsg('Cada control debe tener nombre y descripción.');
+      return;
+    }
+    if (isCreating && modules.some((m) => m.id === prepared.id)) {
+      setErrorMsg(`Ya existe un módulo con el ID "${prepared.id}". Usa otro identificador.`);
+      return;
+    }
+
+    setSaving(true);
     try {
       if (isCreating) {
         await onCreateModule(prepared);
@@ -138,8 +201,8 @@ export const ModuleLibraryView: React.FC<ModuleLibraryViewProps> = ({
       }
       setEditing(null);
       setIsCreating(false);
-    } catch (err: any) {
-      setStatusMsg(`Error: ${err.message}`);
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'No se pudo guardar el módulo.');
     } finally {
       setSaving(false);
     }
@@ -192,6 +255,8 @@ export const ModuleLibraryView: React.FC<ModuleLibraryViewProps> = ({
                 setSelectedId(mod.id);
                 setEditing(null);
                 setIsCreating(false);
+                setStatusMsg(null);
+                setErrorMsg(null);
               }}
               className={`w-full text-left rounded-xl p-3 border transition cursor-pointer ${
                 activeModule?.id === mod.id && !editing
@@ -213,6 +278,11 @@ export const ModuleLibraryView: React.FC<ModuleLibraryViewProps> = ({
 
       {/* Main module sheet or editor */}
       <div className="lg:col-span-8">
+        {errorMsg && (
+          <div className="mb-3 rounded-lg border border-rose-700/60 bg-rose-950/30 px-4 py-2 text-xs text-rose-300">
+            {errorMsg}
+          </div>
+        )}
         {statusMsg && (
           <div className="mb-3 rounded-lg border border-sky-700/60 bg-sky-950/50 px-4 py-2 text-xs text-sky-200">
             {statusMsg}
@@ -270,6 +340,25 @@ export const ModuleLibraryView: React.FC<ModuleLibraryViewProps> = ({
                 <input
                   value={editing.category}
                   onChange={(e) => setEditing({ ...editing, category: e.target.value })}
+                  className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-1.5 text-slate-100"
+                />
+              </label>
+              <label className="block">
+                <span className="text-xs text-slate-400">Ancho HP (opcional)</span>
+                <input
+                  type="number"
+                  min={1}
+                  step={1}
+                  value={editing.hp ?? ''}
+                  onChange={(e) => {
+                    const raw = e.target.value.trim();
+                    const parsed = Number(raw);
+                    setEditing({
+                      ...editing,
+                      hp: raw && Number.isFinite(parsed) && parsed > 0 ? parsed : undefined,
+                    });
+                  }}
+                  placeholder="Ej. 8"
                   className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-1.5 text-slate-100"
                 />
               </label>
@@ -345,7 +434,7 @@ export const ModuleLibraryView: React.FC<ModuleLibraryViewProps> = ({
                       >
                         <option value="input">Entrada</option>
                         <option value="output">Salida</option>
-                        <option value="bidirectional">Pasivo I/O</option>
+                        <option value="bidirectional">Bidireccional / Pasivo I/O</option>
                       </select>
                       <select
                         value={jack.polarity ?? ''}
@@ -459,7 +548,7 @@ export const ModuleLibraryView: React.FC<ModuleLibraryViewProps> = ({
               </div>
               <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
                 {editing.controls.map((ctrl, idx) => (
-                  <div key={ctrl.id} className="grid grid-cols-1 md:grid-cols-10 gap-2 items-center bg-slate-950 p-2 rounded-lg border border-slate-800 text-xs">
+                  <div key={ctrl.id} className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center bg-slate-950 p-2 rounded-lg border border-slate-800 text-xs">
                     <input
                       value={ctrl.label}
                       onChange={(e) => {
@@ -470,6 +559,21 @@ export const ModuleLibraryView: React.FC<ModuleLibraryViewProps> = ({
                       placeholder="Nombre"
                       className="md:col-span-3 rounded bg-slate-900 border border-slate-700 px-2 py-1"
                     />
+                    <select
+                      value={ctrl.type}
+                      onChange={(e) => {
+                        const next = [...editing.controls];
+                        next[idx] = { ...ctrl, type: e.target.value as ControlSpec['type'] };
+                        setEditing({ ...editing, controls: next });
+                      }}
+                      className="md:col-span-2 rounded bg-slate-900 border border-slate-700 px-2 py-1"
+                    >
+                      {CONTROL_TYPE_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
                     <input
                       value={ctrl.range ?? ''}
                       onChange={(e) => {
@@ -558,6 +662,8 @@ export const ModuleLibraryView: React.FC<ModuleLibraryViewProps> = ({
               <button
                 onClick={() => {
                   setIsCreating(false);
+                  setStatusMsg(null);
+                  setErrorMsg(null);
                   setNotesText(activeModule.practicalNotes.join('\n'));
                   setEditing(structuredClone(activeModule));
                 }}
@@ -584,7 +690,7 @@ export const ModuleLibraryView: React.FC<ModuleLibraryViewProps> = ({
               </h3>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                 {activeModule.jacks.map((j) => {
-                  const badge = DIRECTION_BADGE[j.direction];
+                  const badge = getJackDirectionBadge(j);
                   return (
                     <div key={j.id} className="rounded-lg border border-slate-800 bg-slate-950/60 p-2.5 text-xs">
                       <div className="flex items-center justify-between gap-2">
