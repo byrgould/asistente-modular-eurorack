@@ -148,7 +148,8 @@ export const PatchDiagram: React.FC<PatchDiagramProps> = ({
 
     const builtNodes: Node<ModuleNodeData>[] = [];
     for (const [col, ids] of colBuckets.entries()) {
-      ids.forEach((instanceId, rowIdx) => {
+      let currentY = 0;
+      ids.forEach((instanceId) => {
         const inst = rackMap.get(instanceId);
         const mod = inst ? modules.get(inst.moduleId) : undefined;
         const jackMap = new Map<string, ModuleNodeData['jacksInUse'][number]>();
@@ -183,19 +184,27 @@ export const PatchDiagram: React.FC<PatchDiagramProps> = ({
             return { label: ctrl?.label ?? cs.controlId, value: cs.value };
           });
 
+        const jacksInUse = Array.from(jackMap.values());
+        const visibleControls = Math.min(ctrlList.length, 4);
+        const estimatedHeight =
+          96 +
+          jacksInUse.length * 32 +
+          (visibleControls > 0 ? 28 + visibleControls * 18 + (ctrlList.length > 4 ? 16 : 0) : 0);
+
         const stageNames = ['Control / MIDI', 'Pitch / Gate', 'Modulación', 'Audio / Salida'];
         builtNodes.push({
           id: instanceId,
           type: 'moduleCard',
-          position: { x: col * 320, y: rowIdx * 230 },
+          position: { x: col * 320, y: currentY },
           data: {
             alias: inst?.alias ?? instanceId,
             manufacturer: mod?.manufacturer ?? 'Eurorack',
             stageLabel: stageNames[col] ?? 'Módulo',
-            jacksInUse: Array.from(jackMap.values()),
+            jacksInUse,
             controls: ctrlList,
           },
         });
+        currentY += Math.max(190, estimatedHeight) + 28;
       });
     }
 

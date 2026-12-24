@@ -69,7 +69,7 @@ Cada cable se dibuja con un color distinto según el tipo de señal detectada:
 | **Utilidad** | Gris pizarra | Continua |
 
 ### Subpestaña 3: Verificación y Explicación
-Cuando guardas o diseñas un patch, el motor organiza los pasos lógicos y redacta:
+Al agregar o modificar cables, el motor organiza al instante los pasos lógicos y redacta:
 
 - **Explicación general** del comportamiento del patch.
 - **Tres columnas de flujo:** *Notas, Pitch y Gates*, *Modulación* y *Audio*.
@@ -120,7 +120,7 @@ El sistema parte con tus **24 instancias físicas** configuradas en `data/rack.j
 
 Contiene **21 fichas técnicas independientes** (una por modelo en `data/modules/`).
 
-- **Consultar y aprender:** busca por nombre o filtra por fabricante para ver la descripción general, rol en el sistema, jacks (etiquetados como **Entrada**, **Salida** o **Pasivo I/O** con su rango de voltaje y polaridad), controles, normalizaciones internas y notas prácticas.
+- **Consultar y aprender:** busca por nombre o filtra por fabricante para ver la descripción general, rol en el sistema, jacks (etiquetados como **Entrada**, **Salida**, **Pasivo I/O** o **Bidireccional** con su rango de voltaje y polaridad), controles, normalizaciones internas y notas prácticas.
 - **Corregir una ficha:** si descubres un error de voltaje, polaridad o comportamiento en algún módulo, abre su ficha y edítala para guardar una nueva revisión (el contador `revision` sube automáticamente).
 - **Agregar un módulo nuevo:** pulsa **+ Nuevo** junto al buscador, define un ID único sin espacios, sus jacks y controles, y guárdalo; quedará disponible de inmediato en `data/modules/` y en **Mi Rack**.
 
